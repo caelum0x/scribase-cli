@@ -1,0 +1,3 @@
+# Deliberate fake fixture token (api.example.test host, repeating
+# 0123456789abcdef hex filler) in the device-login test. Not a secret.
+92f7df83c46ae45ed1fe2e0c0f0c1bfd2cb5dac7:tests/login.test.ts:generic-api-key:25
