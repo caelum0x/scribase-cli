@@ -69,7 +69,8 @@ Connect this app to a Scribase backend in one step: detects Next.js, Expo,
 SvelteKit, Vite or Node, creates (or reuses) a project, writes the env file, installs
 @supabase/supabase-js and writes a client module. Not signed in? You get a
 temporary project for 72 hours, no account needed, and a claim link to keep it
-(sign up, free for 14 days, no card; the URL and keys stay the same).
+(sign up, free for 14 days, no card; one project stays free after that; the
+URL and keys stay the same).
 
 Options:
   --temp            always a temporary project, even when signed in
@@ -376,7 +377,7 @@ async function main(argv: string[]): Promise<number> {
           ...(result.claim_url
             ? [
                 `  temporary   deleted ${result.deleted_at_utc ?? new Date((result.expires_at ?? 0) * 1000).toISOString()} unless you keep it`,
-                `  keep it     ${result.claim_url}  (sign up + card, same URL and keys)`,
+                `  keep it     ${result.claim_url}  (sign up, free for 14 days, no card; same URL and keys)`,
               ]
             : []),
           ...(result.first_request_at === undefined

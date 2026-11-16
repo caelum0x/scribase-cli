@@ -135,7 +135,7 @@ function readState(io: DoctorIo): State | null {
 function temporaryCheck(state: State, now: number): DoctorCheck | null {
   if (!state.temporary || !state.expires_at) return null;
   const left = state.expires_at - Math.floor(now / 1000);
-  const keep = state.claim_url ? `open the claim link in .scribase/project.json (claim_url), sign up and add a card` : 'open the claim link init printed';
+  const keep = state.claim_url ? `open the claim link in .scribase/project.json (claim_url) and sign up: free for 14 days, no card, and one project stays free after that` : 'open the claim link init printed';
   if (left <= 0) {
     return {
       id: 'temporary_expiry',

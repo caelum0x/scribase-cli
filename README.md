@@ -48,8 +48,8 @@ the public key) and the second queries it with `supabase.from('notes')`.
 
 Init prints "Live in N s" with the measured time. The claim link carries
 `?ref=<install id>`, a random id stored in `~/.config/scribase/install-id`
-(`SCRIBASE_NO_REF=1` sends none). Claiming (sign up + card check) keeps the
-same URL and keys.
+(`SCRIBASE_NO_REF=1` sends none). Claiming is a sign-up: free for 14 days, no card, and one
+project stays free after that. The URL and keys stay the same.
 
 It detects Next.js, Expo, Vite or plain Node, creates (or reuses) a project,
 writes the env file with that framework's variable names

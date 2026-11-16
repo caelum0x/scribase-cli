@@ -681,7 +681,7 @@ export async function runInit(initial: InitOptions, io: InitIo): Promise<InitRes
   if (!provisioned) {
     if (options.temp || !token) {
       // Temporary-first: no account needed to see it work. Claiming it later
-      // (sign up + card) keeps the same URL and keys.
+      // (sign up, free for 14 days, no card) keeps the same URL and keys.
       if (!options.temp) io.log('Not signed in: creating a temporary project (72 hours; claim it to keep it, or use --account).');
       // Signed in and asking for --temp: the token makes the platform count
       // this account's temporary projects, not the (office) address's.
@@ -781,7 +781,7 @@ export async function runInit(initial: InitOptions, io: InitIo): Promise<InitRes
   }
   if (saved.claim_url) {
     nextSteps.push(
-      `keep this project (deleted ${saved.expires_at ? deletedAtUtc(saved.expires_at) : 'when it expires'}): open ${saved.claim_url} — sign up, free for 14 days, no card; same URL and keys`,
+      `keep this project (deleted ${saved.expires_at ? deletedAtUtc(saved.expires_at) : 'when it expires'}): open ${saved.claim_url} — sign up, free for 14 days, no card; one project stays free after that; same URL and keys`,
     );
   }
   let firstRequestAt: number | null | undefined;

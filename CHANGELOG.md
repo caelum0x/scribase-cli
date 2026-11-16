@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.3.0 (2026-11-11, not yet published)
+## 0.3.0 (2026-11-16)
+
+- The claim line `init` prints, `init --help`, `doctor` and the README now
+  match the live sign-up: free for 14 days, no card, and one project stays
+  free after that. The old "sign up + card check" wording is gone.
+- `init` prints the UTC time a temporary project is deleted next to its claim
+  link (`deleted_at_utc` and `keep` in `--json`).
 
 - `npx scribase connect [tool...]` writes the Scribase MCP server into every
   AI coding tool this machine has (Claude Code via `claude mcp add`, Cursor,
