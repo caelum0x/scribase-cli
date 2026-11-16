@@ -46,6 +46,19 @@ A new project's database is empty, so init's first next step creates a small
 the public key) and the second queries it with `supabase.from('notes')`.
 `sql` holds back statements that remove data until you add `--confirm`.
 
+```sh
+npx scribase env                       # this project's environments; * marks this folder's
+npx scribase branch create add-comments   # a copy-on-write database with its own URL and keys
+npx scribase branch                    # list branches
+npx scribase branch delete add-comments --yes
+```
+
+These commands act on this folder's project, so the token `init` wrote to the
+env file here wins over an exported `SCRIBASE_ACCESS_TOKEN`, and that over
+`scribase login`. If the two differ, one line says which was used
+(`SCRIBASE_TOKEN_SOURCE=shell` uses the exported one); `--verbose` always
+prints the token's source, never the token.
+
 Init prints "Live in N s" with the measured time. The claim link carries
 `?ref=<install id>`, a random id stored in `~/.config/scribase/install-id`
 (`SCRIBASE_NO_REF=1` sends none). Claiming is a sign-up: free for 14 days, no card, and one

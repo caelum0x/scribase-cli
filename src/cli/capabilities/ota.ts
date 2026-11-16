@@ -14,6 +14,7 @@
  * app reads (`EXPO_PUBLIC_HOT_UPDATER_URL`) is written to the env file, a
  * public value. After the upload it reads the release back as proof.
  */
+import { resolveToken } from '../token.js';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -166,14 +167,7 @@ function readProject(io: OtaIo): ProjectState {
 }
 
 function findToken(io: OtaIo): string | undefined {
-  const fromEnv = io.env.SCRIBASE_ACCESS_TOKEN?.trim();
-  if (fromEnv) return fromEnv;
-  for (const file of ENV_FILES) {
-    const contents = io.readFile(joinPath(io.cwd, file));
-    const value = contents ? readEnvValue(contents, 'SCRIBASE_ACCESS_TOKEN')?.trim() : undefined;
-    if (value) return value;
-  }
-  return io.credentials().token;
+  return resolveToken(io)?.token;
 }
 
 type Call = (method: 'GET' | 'POST', suffix: string, body?: unknown) => Promise<unknown>;

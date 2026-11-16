@@ -1,16 +1,19 @@
 #!/usr/bin/env node
 /**
- * The `scribase` npm binary: `init`, `add`, `sql`, `migrate`, `login` and
- * `doctor`. Everything else lives in the full Rust CLI (`scribase` from the
+ * The `scribase` npm binary: `init`, `add`, `sql`, `migrate`, `env`, `branch`,
+ * `login` and `doctor`. Everything else lives in the full Rust CLI (`scribase` from the
  * releases page), which this binary points to. Both share the stored
  * credentials (keychain or 0600 file).
  */
 
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline/promises';
 import { dirname } from 'node:path';
 
 import { addMain, nodeAddIo } from './add.js';
+import { BRANCH_HELP, formatBranch, parseBranchArgs, runBranch } from './branch.js';
+import { ENV_HELP, formatEnv, parseEnvArgs, runEnv } from './environments.js';
 import { nodeOtaIo, otaMain } from './capabilities/ota.js';
 import { connectMain, nodeConnectIo } from './connect.js';
 import { expandAlias } from './aliases.js';
@@ -31,6 +34,8 @@ const HELP = `Usage: npx scribase init [options]
        npx scribase sql "<SQL>" [--file <path>] [--confirm] [--json]
        npx scribase migrate new <name>  (scaffold a migration file)
        npx scribase migrate [--dry-run] [--json]  (plan, lint and apply pending ones)
+       npx scribase env [list|get [<environment>]] [--json]   (this project's environments)
+       npx scribase branch [list|create|url|reset|delete] ... (see npx scribase branch --help)
        npx scribase ota <deploy|rollback|status> [-p ios|android] (see npx scribase ota --help)
        npx scribase connect [tool...] [--dry-run] [--json] (see npx scribase connect --help)
        npx scribase doctor [--json]
@@ -39,7 +44,13 @@ const HELP = `Usage: npx scribase init [options]
 sql: runs SQL on the project this folder is connected to (after init), in one
 transaction; new tables are visible to the REST API at once. Statements that
 remove data (DROP, TRUNCATE, DELETE without WHERE) only run with --confirm.
-Uses SCRIBASE_ACCESS_TOKEN, the env file init wrote, or \`scribase login\`.
+
+Which token: sql, migrate, add, ota, env and branch act on this folder's
+project, so the token in this folder's env file (the one init wrote) wins
+over an exported SCRIBASE_ACCESS_TOKEN, and that over \`scribase login\`. When
+the folder's token and the exported one differ, one line on stderr says which
+was used; SCRIBASE_TOKEN_SOURCE=shell|file|login forces one. Add --verbose to
+any command to always print the token's source (never the token).
 
 migrate: tracked, repeatable SQL migrations in ${MIGRATIONS_DIR}/*.sql.
 \`migrate new <name>\` scaffolds a timestamped file; \`migrate\` sends every
@@ -269,6 +280,74 @@ async function sql(argv: string[]): Promise<number> {
   }
 }
 
+function reportFailure(command: string, error: unknown, json: boolean): number {
+  const failure =
+    error instanceof InitError
+      ? { code: error.code, message: error.message, next: error.next ?? null }
+      : { code: 'unexpected_error', message: (error as Error).message, next: null };
+  if (json) process.stdout.write(`${JSON.stringify({ ok: false, error: failure })}\n`);
+  else process.stderr.write(`scribase ${command}: ${failure.message}\n${failure.next ? `  next: ${failure.next}\n` : ''}`);
+  return failure.code === 'invalid_argument' ? 2 : 1;
+}
+
+function projectIo() {
+  return {
+    cwd: process.cwd(),
+    env: process.env,
+    fetch: globalThis.fetch.bind(globalThis),
+    readFile: (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : null),
+    credentials: () => readCredentials(process.env),
+  };
+}
+
+async function env(argv: string[]): Promise<number> {
+  const json = argv.includes('--json');
+  try {
+    const result = await runEnv(parseEnvArgs(argv), projectIo());
+    process.stdout.write(json ? `${JSON.stringify(result)}\n` : formatEnv(result));
+    return 0;
+  } catch (error) {
+    return reportFailure('env', error, json);
+  }
+}
+
+async function confirmOnTerminal(prompt: string): Promise<boolean | null> {
+  if (!process.stdin.isTTY) return null;
+  const reader = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    const answer = await reader.question(`${prompt} Type yes to continue: `);
+    return answer.trim().toLowerCase() === 'yes';
+  } finally {
+    reader.close();
+  }
+}
+
+async function branch(argv: string[]): Promise<number> {
+  const json = argv.includes('--json');
+  try {
+    const result = await runBranch(parseBranchArgs(argv), {
+      ...projectIo(),
+      exists: (path) => existsSync(path),
+      // Public values only, but owner-only like the other env files.
+      writeFile: (path, contents) => {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, contents, { mode: 0o600 });
+      },
+      removeFile: (path) => {
+        if (!existsSync(path)) return false;
+        rmSync(path);
+        return true;
+      },
+      confirm: confirmOnTerminal,
+      log: (line) => process.stderr.write(`${line}\n`),
+    });
+    process.stdout.write(json ? `${JSON.stringify(result)}\n` : formatBranch(result));
+    return 0;
+  } catch (error) {
+    return reportFailure('branch', error, json);
+  }
+}
+
 async function migrate(argv: string[]): Promise<number> {
   const json = argv.includes('--json');
   const readFile = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : null);
@@ -305,7 +384,11 @@ async function migrate(argv: string[]): Promise<number> {
   }
 }
 
-async function main(argv: string[]): Promise<number> {
+async function main(rawArgv: string[]): Promise<number> {
+  // --verbose works on every command: it turns on the notes about which
+  // token was used (see token.ts). It is not passed on to the command.
+  const argv = rawArgv.filter((arg) => arg !== '--verbose');
+  if (argv.length !== rawArgv.length) process.env.SCRIBASE_VERBOSE = '1';
   const [command, ...rest] = expandAlias(argv);
   if (!command || command === 'help' || command === '--help' || command === '-h') {
     process.stdout.write(HELP);
@@ -335,6 +418,13 @@ async function main(argv: string[]): Promise<number> {
     const json = rest.includes('--json');
     return connectMain(rest, nodeConnectIo(json), (text) => process.stdout.write(text));
   }
+  if (command === 'env' || command === 'branch') {
+    if (rest.includes('--help') || rest.includes('-h')) {
+      process.stdout.write(command === 'env' ? ENV_HELP : BRANCH_HELP);
+      return 0;
+    }
+    return command === 'env' ? env(rest) : branch(rest);
+  }
   if (command === 'sql') {
     if (rest.includes('--help') || rest.includes('-h')) {
       process.stdout.write(HELP);
@@ -351,7 +441,7 @@ async function main(argv: string[]): Promise<number> {
   }
   if (command !== 'init') {
     process.stderr.write(
-      `scribase: the npm package has \`init\`, \`add\`, \`deploy\`, \`ota\`, \`connect\`, \`sql\`, \`migrate\`, \`doctor\` and \`login\`. For \`${command}\`, install the full CLI: https://scribase.com/docs/cli\n`,
+      `scribase: the npm package has \`init\`, \`add\`, \`deploy\`, \`ota\`, \`connect\`, \`sql\`, \`migrate\`, \`env\`, \`branch\`, \`doctor\` and \`login\`. For \`${command}\`, install the full CLI: https://scribase.com/docs/cli\n`,
     );
     return 2;
   }

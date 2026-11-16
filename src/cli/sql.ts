@@ -13,6 +13,8 @@
  * printed.
  */
 
+import { refusedHint, resolveToken } from './token.js';
+import type { ResolvedToken } from './token.js';
 import { readEnvValue } from './envfile.js';
 import { InitError, STATE_FILE } from './init.js';
 
@@ -103,18 +105,7 @@ function readProject(io: SqlIo): ProjectState {
   return state as ProjectState;
 }
 
-function findToken(io: SqlIo): string | undefined {
-  const fromEnv = io.env.SCRIBASE_ACCESS_TOKEN?.trim();
-  if (fromEnv) return fromEnv;
-  for (const file of ENV_FILES) {
-    const contents = io.readFile(join(io.cwd, file));
-    const value = contents ? readEnvValue(contents, 'SCRIBASE_ACCESS_TOKEN')?.trim() : undefined;
-    if (value) return value;
-  }
-  return io.credentials().token;
-}
-
-function failure(status: number, body: unknown): InitError {
+function failure(status: number, body: unknown, hint = ''): InitError {
   const value = (body ?? {}) as { code?: unknown; detail?: unknown };
   const code = typeof value.code === 'string' ? value.code : 'request_failed';
   const detail = typeof value.detail === 'string' ? value.detail : 'the request failed';
@@ -122,13 +113,14 @@ function failure(status: number, body: unknown): InitError {
     status === 401 || status === 403
       ? 'run `npx scribase login`, or `npx scribase init` again if the temporary project expired'
       : undefined;
-  return new InitError(code, `${detail} (HTTP ${status})`, next);
+  return new InitError(code, `${detail} (HTTP ${status})`, next && hint ? `${next}.${hint}` : next);
 }
 
 /** Runs the script against this folder's project and returns what happened. */
 export async function runSql(options: SqlOptions, io: SqlIo): Promise<SqlResult> {
   const project = readProject(io);
-  const token = findToken(io);
+  const resolved: ResolvedToken | undefined = resolveToken(io);
+  const token = resolved?.token;
   if (!token) {
     throw new InitError('not_signed_in', 'no Scribase token for this folder', 'run `npx scribase login`, or `npx scribase init` here');
   }
@@ -159,7 +151,7 @@ export async function runSql(options: SqlOptions, io: SqlIo): Promise<SqlResult>
   } catch {
     body = { detail: text.slice(0, 200) };
   }
-  if (response.status !== 200) throw failure(response.status, body);
+  if (response.status !== 200) throw failure(response.status, body, refusedHint(resolved, io.env));
   const value = (body ?? {}) as Record<string, unknown>;
   if (value.status === 'confirmation_required') {
     return {

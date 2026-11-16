@@ -7,6 +7,24 @@
   free after that. The old "sign up + card check" wording is gone.
 - `init` prints the UTC time a temporary project is deleted next to its claim
   link (`deleted_at_utc` and `keep` in `--json`).
+- Fixed: an exported `SCRIBASE_ACCESS_TOKEN` no longer overrides the token in
+  this folder's env file. `sql`, `migrate`, `add`, `ota`, `env` and `branch`
+  act on this folder's project, so the token `init` wrote here wins, then the
+  exported one, then `scribase login`. Before, a token exported for another
+  project made `npx scribase sql` answer `403 access is denied`. When the two
+  differ, one line on stderr says which was used;
+  `SCRIBASE_TOKEN_SOURCE=shell|file|login` forces one; `--verbose` (any
+  command) always prints the source, never the token. A `401`/`403` now names
+  the source of the refused token.
+- New in the npm package: `npx scribase env [list|get]` lists this project's
+  environments, and `npx scribase branch [list|create|url|reset|delete]`
+  manages database branches (they were only in the full CLI before). Both
+  read the project from `.scribase/project.json`, so no ids are typed.
+  `branch create|url` write the branch's public URL and publishable key to
+  `.scribase/branches/<branch>.env`. `branch reset|delete` ask first (or take
+  `--yes`) and refuse `production`.
+- Fixed: `init --temp` no longer fails with `401` when the saved login has
+  expired; it creates the temporary project without it.
 
 - `npx scribase connect [tool...]` writes the Scribase MCP server into every
   AI coding tool this machine has (Claude Code via `claude mcp add`, Cursor,

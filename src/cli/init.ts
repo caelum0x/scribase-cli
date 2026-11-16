@@ -685,7 +685,16 @@ export async function runInit(initial: InitOptions, io: InitIo): Promise<InitRes
       if (!options.temp) io.log('Not signed in: creating a temporary project (72 hours; claim it to keep it, or use --account).');
       // Signed in and asking for --temp: the token makes the platform count
       // this account's temporary projects, not the (office) address's.
-      provisioned = await provisionTemporary(io, new Api(io, apiUrl, token ?? undefined), options);
+      try {
+        provisioned = await provisionTemporary(io, new Api(io, apiUrl, token ?? undefined), options);
+      } catch (error) {
+        // An expired or foreign stored token must not block a temporary
+        // project, which needs no account at all: try once without it.
+        const refused = error instanceof InitError && ['unauthorized', 'forbidden', 'insufficient_scope'].includes(error.code);
+        if (!token || !refused) throw error;
+        io.log('The saved token was refused: creating the temporary project without it.');
+        provisioned = await provisionTemporary(io, new Api(io, apiUrl, undefined), options);
+      }
     } else {
       provisioned = await provisionWithAccount(io, new Api(io, apiUrl, token), options);
     }

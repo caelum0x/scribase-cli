@@ -15,6 +15,7 @@
  * value that looks like a secret is refused by name.
  */
 
+import { resolveToken } from './token.js';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -170,14 +171,7 @@ function readProject(io: AddIo): ProjectState {
 }
 
 function findToken(io: AddIo): string | undefined {
-  const fromEnv = io.env.SCRIBASE_ACCESS_TOKEN?.trim();
-  if (fromEnv) return fromEnv;
-  for (const file of ENV_FILES) {
-    const contents = io.readFile(join(io.cwd, file));
-    const value = contents ? readEnvValue(contents, 'SCRIBASE_ACCESS_TOKEN')?.trim() : undefined;
-    if (value) return value;
-  }
-  return io.credentials().token;
+  return resolveToken(io)?.token;
 }
 
 function apiUrlFor(io: AddIo, project?: ProjectState): string {
