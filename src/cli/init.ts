@@ -35,15 +35,19 @@ const ENVIRONMENT_ID = 'production';
 /**
  * The first table the next steps suggest. A new project's database is empty,
  * so the first query must create something before it can read it back. Row
- * level security is on with a read-only policy, and the grant is explicit so
- * the anon key can read it whatever the default privileges are. No `!`, `$`
- * or backticks: the line is pasted inside double quotes in any shell.
+ * level security is on and the read policy names a column (`is_public`), so
+ * the public key reads only the rows marked public: a `using (true)` policy is
+ * refused by the platform's SQL lint (`permissive_policy`). The grant is
+ * explicit so the anon key can read it whatever the default privileges are.
+ * No `!`, `$` or backticks: the line is pasted inside double quotes in any
+ * shell. The control plane quotes the same script in its lint refusal
+ * (`FIRST_TABLE_SQL` in `crates/control-api/src/adapters/sql_execute.rs`).
  */
 export const FIRST_TABLE_SQL =
-  "create table notes (id bigint generated always as identity primary key, body text not null); " +
-  "insert into notes (body) values ('hello from scribase'); " +
+  "create table notes (id bigint generated always as identity primary key, body text not null, is_public boolean not null default false); " +
+  "insert into notes (body, is_public) values ('hello from scribase', true); " +
   'alter table notes enable row level security; ' +
-  'create policy notes_read on notes for select using (true); ' +
+  'create policy notes_read on notes for select using (is_public); ' +
   'grant select on notes to anon, authenticated';
 /** How long `--watch` waits for the first request by default (seconds). */
 const DEFAULT_WATCH_SECONDS = 600;

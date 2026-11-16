@@ -141,7 +141,8 @@ describe('the first table init suggests', () => {
     assert.match(FIRST_TABLE_SQL, /^create table notes \(/);
     assert.match(FIRST_TABLE_SQL, /insert into notes/);
     assert.match(FIRST_TABLE_SQL, /enable row level security/);
-    assert.match(FIRST_TABLE_SQL, /for select using \(true\)/);
+    assert.match(FIRST_TABLE_SQL, /for select using \(is_public\)/);
+    assert.doesNotMatch(FIRST_TABLE_SQL, /using \(true\)/i, 'the SQL lint refuses a policy that passes every row');
     assert.match(FIRST_TABLE_SQL, /grant select on notes to anon, authenticated/);
     assert.doesNotMatch(FIRST_TABLE_SQL, /\b(drop|truncate|delete)\b/i, 'never needs --confirm');
     assert.doesNotMatch(FIRST_TABLE_SQL, /grant (insert|update|delete|all)/i, 'the public key can only read');
