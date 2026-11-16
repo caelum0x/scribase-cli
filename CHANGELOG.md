@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (2026-11-16)
+## 0.3.0 (2026-11-16, not yet published)
 
 - The claim line `init` prints, `init --help`, `doctor` and the README now
   match the live sign-up: free for 14 days, no card, and one project stays
