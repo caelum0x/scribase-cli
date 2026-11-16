@@ -1,5 +1,7 @@
 # scribase
 
+![scribase env create, then scribase env get showing phase: ready](https://assets.scribase.com/clips/scribase-loop-6s-readme-20261117.gif)
+
 Supabase gives you a database and sign-in. Scribase is the whole backend for
 your app: Postgres, Auth, Storage, Realtime, Functions and migrations behind
 one flat price per project, with copy-on-write branching and an agent-native
