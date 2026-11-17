@@ -1,6 +1,6 @@
 {
   "name": "scribase",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "The npx scribase CLI and a typed, fetch-based TypeScript client for the Scribase /v1 API: an agent-first, flat-priced application cloud that works with the Supabase client libraries.",
   "license": "Apache-2.0",
   "type": "module",
@@ -32,11 +32,11 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/caelum0x/scribase-cli.git"
+    "url": "git+https://git.ereboslab.com/caelum0x/scribase-cli.git"
   },
   "homepage": "https://scribase.com",
   "bugs": {
-    "url": "https://github.com/caelum0x/scribase-cli/issues"
+    "url": "https://git.ereboslab.com/caelum0x/scribase-cli/issues"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

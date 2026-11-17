@@ -93,7 +93,7 @@ pnpm add scribase
 Working on this repository directly? Clone it and build from source instead:
 
 ```bash
-git clone https://github.com/caelum0x/scribase-cli.git
+git clone https://git.ereboslab.com/caelum0x/scribase-cli.git
 cd scribase-cli
 npm install
 npm run build
