@@ -5,6 +5,10 @@
  *   npx scribase add email            send a proof email to your own address
  *   npx scribase add email --own      use your own mail server (entered in the
  *                                     browser, never here)
+ *   npx scribase add email --to <addr>  a temporary project (no account yet,
+ *                                     see `init --temp`) has no "own address"
+ *                                     to send the proof to; pass one (an
+ *                                     agent's disposable inbox is fine)
  *   npx scribase add --list           what can be added, Live or Arriving
  *
  * The control plane does the work (`POST .../capabilities/{slot}`) and answers
@@ -12,7 +16,9 @@
  * answer is a console link instead: the person enters it there, and this
  * command waits for the proof. No secret is read from or written to the
  * terminal, the chat, or the env file: only public values are written, and a
- * value that looks like a secret is refused by name.
+ * value that looks like a secret is refused by name. `--to` is only ever used
+ * as a fallback when the caller has no account email (a temporary project);
+ * a signed-in account's proof still always goes to its own address.
  */
 
 import { resolveToken } from './token.js';
@@ -39,6 +45,13 @@ export interface AddOptions {
   wait: boolean;
   browser: boolean;
   waitSeconds: number;
+  /**
+   * Where to send the `email` proof when the caller has no account address
+   * (a temporary, unclaimed project — see `init --temp`). Ignored by the
+   * control plane for a signed-in account, which always proofs to its own
+   * address.
+   */
+  to?: string;
 }
 
 export interface AddIo {
@@ -107,6 +120,8 @@ interface ProjectState {
 }
 
 const SLOT = /^[a-z][a-z0-9-]{1,31}$/;
+/** A loose client-side sanity check; the control plane is the real validator. */
+const LOOKS_LIKE_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Parses `add` arguments. */
 export function parseAddArgs(argv: string[]): AddOptions {
@@ -135,6 +150,12 @@ export function parseAddArgs(argv: string[]): AddOptions {
         throw new InitError('invalid_argument', '--wait takes whole seconds from 1 to 3600');
       }
       options.waitSeconds = seconds;
+    } else if (arg === '--to' || arg.startsWith('--to=')) {
+      const raw = arg.startsWith('--to=') ? arg.slice('--to='.length) : argv[++index];
+      if (!raw || !LOOKS_LIKE_EMAIL.test(raw)) {
+        throw new InitError('invalid_argument', '--to takes one email address, e.g. --to you@example.com');
+      }
+      options.to = raw;
     } else if (arg.startsWith('--')) {
       throw new InitError('invalid_argument', `unknown option ${arg}`, 'run `npx scribase add --help`');
     } else if (options.slot === null) {
@@ -276,6 +297,7 @@ export async function runAdd(options: AddOptions, io: AddIo): Promise<AddResult>
   const body: Record<string, unknown> = {};
   if (options.own) body.provider = 'own';
   if (options.resend) body.resend = true;
+  if (options.to) body.to = options.to;
   let state = asState(await call(io, url, { method: 'POST', token, body }));
   let sent = state.sent === true;
 
@@ -360,7 +382,7 @@ export function formatAdd(result: AddResult): string {
   return lines.join('\n');
 }
 
-export const ADD_HELP = `Usage: npx scribase add <capability> [--own] [--resend] [--json] [--no-wait] [--no-browser] [--wait <seconds>]
+export const ADD_HELP = `Usage: npx scribase add <capability> [--own] [--resend] [--to <email>] [--json] [--no-wait] [--no-browser] [--wait <seconds>]
        npx scribase add --list [--json]
 
 Turns a capability on for the project this folder is connected to, and prints
@@ -369,6 +391,11 @@ A capability that needs a provider credential (--own for your own mail
 server) prints a console link: enter the credential there, never here. This
 command waits for the proof (up to 10 minutes; --wait to change). Only public
 values are written to the env file; secrets are never printed or written.
+
+A temporary project (\`init --temp\`) has no account, so "your own address" is
+nobody's; pass one with \`--to <email>\` (a disposable inbox is fine — that is
+how an agent proofs email with no human and no signup). Signed in with a real
+account, \`--to\` is ignored and the proof still goes to that account's address.
 `;
 
 /** Entry point for the `add` command; returns the exit code. */

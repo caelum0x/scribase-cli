@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.2 (2026-11-26)
+
+- `npx scribase add email --to <address>`: a project made with `init --temp`
+  has no account yet, so there was no address for the proof email to go to
+  and `add email` always refused with `no_caller_email`. `--to` gives it one
+  explicitly (a disposable inbox, e.g. mail.tm, is fine) — this is the
+  missing step in the fully agent-driven, no-human path: `init --temp` for
+  the database, `add email --to <inbox>` for transactional email, both
+  without a signup page, a CAPTCHA, or a browser. Ignored once the project
+  is claimed or signed in; a real account's proof still only goes to its own
+  address. (Needs the matching control-plane fix; see `plans/scribase.md`.)
+- New `AGENTS.md`, shipped in the package, and a README section pointing a
+  coding agent straight at the two commands above.
+
 ## 0.3.0 (2026-11-16, not yet published)
 
 - The claim line `init` prints, `init --help`, `doctor` and the README now
