@@ -9,10 +9,12 @@ sometimes a card) before anything can be provisioned. If no human is
 available in this session, that step cannot be completed and the task is not
 actually done, even if the code looks finished.
 
-`scribase` closes that specific gap: both a Postgres database and
-transactional email can be provisioned and proven working with no signup
-page, no CAPTCHA, and no email-click-to-verify loop — one process, start to
-finish, runnable from a plain `Bash` tool with network access.
+`scribase` closes the database half of that gap completely: a real Postgres
+project with auth, storage and a REST API is provisioned and proven working
+with no signup page, no CAPTCHA and no email-click-to-verify loop, from a
+plain `Bash` tool with network access. Transactional email needs one human
+click (claiming the project, free, no card); say so plainly instead of
+reporting email as done.
 
 ## The one command (database)
 
@@ -37,24 +39,24 @@ npx scribase sql "create table notes (id bigint generated always as identity pri
 npx scribase doctor        # one fix per problem if anything above looks wrong
 ```
 
-## The one command (transactional email)
+## Transactional email (needs the project claimed)
 
 ```bash
-npx scribase add email --to <an address you can read back> --json
+npx scribase add email --json
 ```
 
-A temporary project (`init --temp`) has no account yet, so there is no "the
-caller's own address" to send the proof to — pass one explicitly with
-`--to`. A disposable inbox works, e.g. [mail.tm](https://docs.mail.tm/):
-`POST https://api.mail.tm/accounts` to mint an address with no signup,
-`GET https://api.mail.tm/messages` (after `POST /token`) to read what
-arrives. No browser automation needed for either step. Once this returns
-`"sent":true`, the project's `email` capability is live and the app can send
-real transactional email through the same `api.scribase.com` endpoint
-`init` already wrote into the env file.
+Works on a project that belongs to an account: `add email` turns on the
+project's sign-in email (magic links, one-time codes, password resets) and
+sends one proof to the account's own address. `npx scribase add mail` does
+the same for product email the app sends itself (receipts, invites) through
+a Resend-shaped API: https://docs.scribase.com/docs/api/app-mail.md
 
-Already signed in with a real account? Drop `--to` — the proof goes to the
-account's own address, same as any other capability.
+On an unclaimed temporary project (`init --temp`) it is refused on purpose:
+`add email --to <address>` answers `email_recipient_refused` (HTTP 403),
+because an unclaimed project that could mail any address would be an open
+relay. Do not work around it. Tell the person: open the `claim_url` from
+init's output (also in `.scribase/project.json`), sign up (free for 14 days,
+no card, same URL and keys), then run `npx scribase add email` again.
 
 ## Verifying you're actually done
 
@@ -66,5 +68,6 @@ login` if a capability genuinely needs a real account, e.g. `--own` for a
 custom mail server).
 
 Do not report this task done after only writing code that calls an
-`https://api.scribase.com` endpoint — run `init` and `add email` for real
-first, the same way a human would, and keep their JSON output as the proof.
+`https://api.scribase.com` endpoint: run `init` for real first and keep its
+JSON output as the proof. If email was asked for and the project is still
+unclaimed, report the database as done and email as waiting on the claim.

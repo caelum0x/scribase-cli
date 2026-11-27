@@ -85,38 +85,31 @@ development, preview and production, using `VERCEL_TOKEN` or the signed-in
 `not_linked`, `no_credentials`, `failed`). It never fails init; `--no-vercel`
 turns it off.
 
-## `npx scribase add email` — transactional email, no account required
-
-A coding agent asked to "add a database and transactional email, set it up
-yourself, no accounts" can do the whole thing with Scribase and nobody
-signing in:
+## `npx scribase add email`: transactional email
 
 ```bash
-npx scribase init --temp --json      # zero-human database: a 72h project, no account (above)
-npx scribase add email --to <address>   # turns on email for this project and sends one proof there
+npx scribase add email --json        # sign-in email for this project, one proof to your account address
+npx scribase add mail --json         # product email (Resend-shaped API), same proof
+npx scribase add --list              # every other capability (push, storage-s3, errors, ...), same pattern
 ```
 
-`add email`'s proof always goes to the caller's own account address — except
-a project made with `init --temp` has no account yet, so there is no "own
-address". `--to <email>` is for exactly that case: point the proof at any
-address you can read back, e.g. a disposable inbox from
-[mail.tm](https://docs.mail.tm/) (`POST /accounts` for the address, poll
-`GET /messages` for the proof — both plain unauthenticated-signup REST, no
-browser). `--to` is ignored once the project is claimed or you're signed in
-with `scribase login`: a real account's proof still only ever goes to its
-own address.
+`add email` turns on the project's sign-in email (magic links, one-time
+codes, password resets) and proves it with one real send to the signed-in
+account's own address. `npx scribase add mail` does the same for product
+email your app sends itself (receipts, invites) through a Resend-shaped API
+([docs](https://docs.scribase.com/docs/api/app-mail.md)).
 
-```bash
-npx scribase add email --to agent-test@mail.tm-style-domain.example --json
-# {"ok":true,"slot":"email","status":"live","sent":true,"proof":{"kind":"...","id":"...","at":...},...}
-npx scribase add --list              # every other capability (push, storage-s3, errors, …), same pattern
-```
+What needs an account and what does not:
 
-No signup page, no CAPTCHA, no email-click-to-verify loop — the whole
-database-plus-email path is one process, start to finish, with no human
-step. This is the one real gap a human-gated provider (one that requires a
-person to create the account before an agent can send anything) cannot
-close for an agent working alone.
+- **Database, auth, storage, REST: no account.** `npx scribase init --temp --json`
+  gives a live 72-hour project with nobody signing up.
+- **Email: the project has to be claimed first.** An unclaimed temporary
+  project is not allowed to send mail to arbitrary addresses (it would be an
+  open relay), so `add email --to <address>` on it answers
+  `email_recipient_refused` (HTTP 403). Claiming is one click on the
+  `claim_url` that `init` printed and saved in `.scribase/project.json`: sign
+  up, free for 14 days, no card, same URL and keys. After that `add email`
+  works and the app can send.
 
 ## Install
 

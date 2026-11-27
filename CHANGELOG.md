@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.5 (2026-11-27)
+
+- Docs fix: README and `AGENTS.md` said `add email --to <address>` works on an
+  unclaimed temporary project. It does not, on purpose: an unclaimed project
+  only mails its owner, so the control plane answers `email_recipient_refused`
+  (HTTP 403). Both files now say what needs an account (email) and what does
+  not (database, auth, storage, REST).
+- `add email` on an unclaimed project: the `next` hint now points at the claim
+  link instead of `scribase login`.
+
 ## 0.3.4 (2026-11-27)
 
 - `npx scribase init`: the next steps now include one copy-paste `curl` that

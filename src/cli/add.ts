@@ -225,11 +225,13 @@ async function call(io: AddIo, url: string, init: { method: 'GET' | 'POST'; toke
     const code = typeof value.code === 'string' ? value.code : 'request_failed';
     const detail = typeof value.detail === 'string' ? value.detail : 'the request failed';
     const next =
-      response.status === 401 || response.status === 403
-        ? 'run `npx scribase login` (adding a capability needs an owner or admin)'
-        : code === 'unknown_capability' || code === 'capability_arriving'
-          ? 'run `npx scribase add --list`'
-          : undefined;
+      code === 'email_recipient_refused' || code === 'no_caller_email'
+        ? 'a temporary project sends email only after it is claimed: open the claim_url in .scribase/project.json (sign up, free, no card; same URL and keys), then run `npx scribase add email` again'
+        : response.status === 401 || response.status === 403
+          ? 'run `npx scribase login` (adding a capability needs an owner or admin)'
+          : code === 'unknown_capability' || code === 'capability_arriving'
+            ? 'run `npx scribase add --list`'
+            : undefined;
     throw new InitError(code, `${detail} (HTTP ${response.status})`, next);
   }
   return body;
