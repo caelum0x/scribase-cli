@@ -25,6 +25,7 @@ import type { ResolvedToken } from './token.js';
 import { readEnvValue } from './envfile.js';
 import { InitError, STATE_FILE } from './init.js';
 import type { MigrationInput, MigrationLintFinding, RunMigrationsResult } from '../types.gen.js';
+import { authenticatedApiUrl } from './apiOrigin.js';
 
 const DEFAULT_API_URL = 'https://api.scribase.com';
 /** Env files init may have written, most specific first. */
@@ -226,7 +227,7 @@ async function runRun(options: MigrateOptions, io: MigrateIo): Promise<MigrateRe
   if (!token) {
     throw new InitError('not_signed_in', 'no Scribase token for this folder', 'run `npx scribase login`, or `npx scribase init` here');
   }
-  const apiUrl = (io.env.SCRIBASE_API_URL ?? project.api_url ?? io.credentials().apiUrl ?? DEFAULT_API_URL).replace(/\/+$/, '');
+  const apiUrl = authenticatedApiUrl(io, project.api_url);
   const path =
     `/v1/organizations/${encodeURIComponent(project.organization_id)}` +
     `/projects/${encodeURIComponent(project.project_id)}` +

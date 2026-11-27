@@ -29,6 +29,7 @@ import { flagsFirstRead } from './flags.js';
 import { uptimeBody, uptimeFirstResult } from './uptime.js';
 import { billingConnect } from './billing.js';
 import { consentFiles } from './consent.js';
+import { authenticatedApiUrl } from '../../apiOrigin.js';
 
 export type RailyardAddHandler = (options: AddOptions, io: AddIo) => Promise<AddResult>;
 
@@ -190,7 +191,7 @@ async function addWithContext(slot: string, options: AddOptions, io: AddIo): Pro
   if (!token) {
     throw new InitError('not_signed_in', 'no Scribase token for this folder', 'run `npx scribase login`, or `npx scribase init` here');
   }
-  const base = (io.env.SCRIBASE_API_URL ?? project.api_url ?? io.credentials().apiUrl ?? DEFAULT_API_URL).replace(/\/+$/, '');
+  const base = authenticatedApiUrl(io, project.api_url);
   const url = `${base}${slotPath(project, slot)}`;
   const answer = await post(io, url, token, BODY[slot]?.(io) ?? {});
   if (answer.state === 'arriving') {

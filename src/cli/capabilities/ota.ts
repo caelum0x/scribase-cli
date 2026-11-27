@@ -23,6 +23,7 @@ import { readCredentials } from '../credentials.js';
 
 import { mergeEnv, publicEnvOnly, readEnvValue } from '../envfile.js';
 import { InitError, STATE_FILE } from '../init.js';
+import { authenticatedApiUrl } from '../apiOrigin.js';
 
 const DEFAULT_API_URL = 'https://api.scribase.com';
 const ENV_FILES = ['.env.local', '.env'] as const;
@@ -175,7 +176,7 @@ type Call = (method: 'GET' | 'POST', suffix: string, body?: unknown) => Promise<
 function client(io: OtaIo, project: ProjectState): { call: Call; environmentPath: string } {
   const token = findToken(io);
   if (!token) throw new InitError('not_signed_in', 'no Scribase token for this folder', 'run `npx scribase login`');
-  const apiUrl = (io.env.SCRIBASE_API_URL ?? project.api_url ?? io.credentials().apiUrl ?? DEFAULT_API_URL).replace(/\/+$/, '');
+  const apiUrl = authenticatedApiUrl(io, project.api_url);
   const environmentPath =
     `/v1/organizations/${encodeURIComponent(project.organization_id)}` +
     `/projects/${encodeURIComponent(project.project_id)}` +

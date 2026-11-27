@@ -40,7 +40,7 @@ function io(files: Record<string, string>, answer: { status: number; body: unkno
       return new Response(JSON.stringify(answer.body), { status: answer.status });
     }) as typeof fetch,
     readFile: (path) => files[path] ?? null,
-    credentials: () => stored,
+    credentials: () => ({ apiUrl: 'https://api.example.test', ...stored }),
   };
   return { io: value, seen };
 }
@@ -100,6 +100,27 @@ describe('scribase sql', () => {
     const stored = io(files, { status: 200, body: COMMITTED }, {}, { token: 'scb_stored' });
     await runSql({ query: 'select 1', json: true, confirm: false }, stored.io);
     assert.equal(stored.seen[0]?.auth, 'Bearer scb_stored');
+  });
+
+  it('never sends a login or shell token to a server the project file names but the token is not for', async () => {
+    const files = { [`${ROOT}/.scribase/project.json`]: STATE };
+    const wrongServer = (stored: { apiUrl?: string; token?: string }, env: Record<string, string> = {}) => {
+      const made = io(files, { status: 200, body: COMMITTED }, env, stored);
+      made.io.credentials = () => stored;
+      return made;
+    };
+    const login = wrongServer({ apiUrl: 'https://api.scribase.com', token: 'scb_agt_login' });
+    await assert.rejects(
+      runSql({ query: 'select 1', json: true, confirm: false }, login.io),
+      (error: unknown) => error instanceof InitError && error.code === 'api_url_mismatch',
+    );
+    assert.equal(login.seen.length, 0);
+    const shell = wrongServer({}, { SCRIBASE_ACCESS_TOKEN: 'scb_agt_shell' });
+    await assert.rejects(
+      runSql({ query: 'select 1', json: true, confirm: false }, shell.io),
+      (error: unknown) => error instanceof InitError && error.code === 'api_url_mismatch',
+    );
+    assert.equal(shell.seen.length, 0);
   });
 
   it('passes --confirm and reports statements that need it', async () => {

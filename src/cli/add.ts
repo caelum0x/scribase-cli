@@ -30,6 +30,7 @@ import { readCredentials } from './credentials.js';
 import { mergeEnv, publicEnvOnly, readEnvValue } from './envfile.js';
 import { InitError, STATE_FILE } from './init.js';
 import { railyardAddHandler } from './capabilities/railyard/index.js';
+import { authenticatedApiUrl } from './apiOrigin.js';
 
 const DEFAULT_API_URL = 'https://api.scribase.com';
 const ENV_FILES = ['.env.local', '.env'] as const;
@@ -196,7 +197,7 @@ function findToken(io: AddIo): string | undefined {
 }
 
 function apiUrlFor(io: AddIo, project?: ProjectState): string {
-  return (io.env.SCRIBASE_API_URL ?? project?.api_url ?? io.credentials().apiUrl ?? DEFAULT_API_URL).replace(/\/+$/, '');
+  return authenticatedApiUrl(io, project?.api_url);
 }
 
 async function call(io: AddIo, url: string, init: { method: 'GET' | 'POST'; token?: string; body?: unknown }): Promise<unknown> {

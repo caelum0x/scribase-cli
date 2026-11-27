@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.7 (2026-11-27)
+
+- Security: commands that use a stored `scribase login` token or a shell
+  `SCRIBASE_ACCESS_TOKEN` (`sql`, `migrate`, `env`, `branch`, `add`, `ota`,
+  railyard capabilities) took the server address from the folder's
+  `.scribase/project.json` and sent the token there without checking that the
+  token was issued for that server. A shared template, zip or tarball with a
+  crafted `api_url` could receive the token. They now send it only to the
+  server saved with the token at `scribase login` (default
+  `https://api.scribase.com`) or to an explicit `SCRIBASE_API_URL`, and refuse
+  any other address before making a request (`api_url_mismatch`). Tokens kept
+  in the folder's own `.env.local`/`.env` still go to that folder's project.
+  Affected: 0.3.2 to 0.3.6. Reported by kta1kri (https://github.com/kta1kri),
+  thank you.
+
 ## 0.3.5 (2026-11-27)
 
 - Docs fix: README and `AGENTS.md` said `add email --to <address>` works on an

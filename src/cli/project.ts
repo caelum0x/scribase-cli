@@ -7,6 +7,7 @@
 import { InitError, STATE_FILE } from './init.js';
 import { resolveToken } from './token.js';
 import type { ResolvedToken, TokenIo } from './token.js';
+import { authenticatedApiUrl } from './apiOrigin.js';
 
 export const DEFAULT_API_URL = 'https://api.scribase.com';
 
@@ -45,7 +46,7 @@ export function requireProjectState(io: Pick<ProjectIo, 'cwd' | 'readFile'>): Pr
 }
 
 export function apiUrlFor(io: ProjectIo, project?: ProjectState | null): string {
-  return (io.env.SCRIBASE_API_URL ?? project?.api_url ?? io.credentials().apiUrl ?? DEFAULT_API_URL).replace(/\/+$/, '');
+  return authenticatedApiUrl(io, project?.api_url);
 }
 
 export function requireToken(io: ProjectIo): ResolvedToken {

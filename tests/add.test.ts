@@ -54,7 +54,7 @@ function harness(answers: { status: number; body: unknown }[], files: Record<str
       store[path] = contents;
       written[path] = contents;
     },
-    credentials: () => ({ token: TOKEN }),
+    credentials: () => ({ token: TOKEN, apiUrl: 'https://api.example.test' }),
     sleep: async (ms) => {
       clock += ms;
     },

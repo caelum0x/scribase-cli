@@ -63,7 +63,7 @@ function fakeIo(routes: Record<string, Answer | Answer[]>, files: Record<string,
     writeFile: (path, contents) => {
       store[path] = contents;
     },
-    credentials: () => ({}),
+    credentials: () => ({ apiUrl: 'https://api.example.test' }),
     log: (line) => logs.push(line),
     run: async (command, args, env) => {
       runs.push({ command, args, env });

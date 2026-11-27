@@ -58,7 +58,7 @@ function io(
       files[path] = contents;
     },
     listMigrationFiles: () => migrationFiles,
-    credentials: () => stored,
+    credentials: () => ({ apiUrl: 'https://api.example.test', ...stored }),
     now: () => new Date('2026-10-29T12:34:56Z'),
   };
   return { io: value, seen, written };
