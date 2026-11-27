@@ -8,7 +8,7 @@ one flat price per project, with copy-on-write branching and an agent-native
 CLI/SDK/MCP surface built in from day one.
 
 This repo is the `npx scribase` CLI and the typed, fetch-based TypeScript
-client for the [Scribase](https://scribase.com) management `/v1` API, both
+client for the [Scribase](https://scribase.com?ref=npm) management `/v1` API, both
 shipped as the single `scribase` npm package. It talks to the same public
 `https://api.scribase.com` endpoint the dashboard and console use — nothing
 in this repo runs a database or a control plane itself.

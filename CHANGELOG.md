@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.3 (2026-11-27)
+
+- README/`package.json` homepage: added `?ref=npm` to the scribase.com link so
+  npm-page and README clicks are attributable in analytics. No functional change.
+
 ## 0.3.2 (2026-11-26)
 
 - `npx scribase add email --to <address>`: a project made with `init --temp`
