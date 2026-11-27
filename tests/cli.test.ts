@@ -257,12 +257,11 @@ describe('init --temp', () => {
     assert.equal(result.installed, true);
     assert.deepEqual(runs, ['npm install @supabase/supabase-js --no-audit --no-fund']);
 
-    // The first next step works on an empty database: it creates the table
-    // the second step queries. No step reads a table nobody created.
-    assert.match(result.next_steps[0] ?? '', /^create your first table .*npx scribase sql "create table notes /);
-    assert.match(result.next_steps[1] ?? '', /^make your first request .*curl ".*\/rest\/v1\/notes\?select=\*" -H "apikey: /);
-    assert.match(result.next_steps[2] ?? '', /supabase\.from\('notes'\)\.select\(\)/);
-    assert.ok(result.next_steps.every((step) => !/todos/.test(step)), 'no step queries a table that does not exist');
+    // Every new project is seeded with a sample `todos` table, so the first
+    // next step reads it straight away; creating your own table comes after.
+    assert.match(result.next_steps[0] ?? '', /^make your first request .*curl ".*\/rest\/v1\/todos\?select=\*" -H "apikey: /);
+    assert.match(result.next_steps[1] ?? '', /supabase\.from\('todos'\)\.select\(\)/);
+    assert.match(result.next_steps[2] ?? '', /^create a table of your own: npx scribase sql "create table notes /);
 
     const create = calls.find((call) => call.path === '/v1/temporary-projects');
     const body = create?.body as { challenge: string; nonce: string; name: string };

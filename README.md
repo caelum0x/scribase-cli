@@ -43,12 +43,12 @@ npx scribase sql "create table notes (id bigint generated always as identity pri
 npx scribase doctor                 # check env vars, keys and the connection; one fix per problem
 ```
 
-A new project's database is empty, so init's first next step creates a small
-`notes` table with `npx scribase sql` (row level security on, read-only for
-the public key), the second is a ready-to-paste `curl` that reads that row
-back through the project's REST API with the public key (your first request,
-before any app code exists), and the third queries it with
-`supabase.from('notes')`.
+A new project comes with a small sample `todos` table (row level security on,
+read-only for the public key), so init's first next step is a ready-to-paste
+`curl` that reads it through the project's REST API with the public key (your
+first request, before any app code exists), the second queries it with
+`supabase.from('todos')`, and the third creates a table of your own with
+`npx scribase sql`.
 `sql` holds back statements that remove data until you add `--confirm`.
 
 ```sh
