@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.4 (2026-11-27)
+
+- `npx scribase init`: the next steps now include one copy-paste `curl` that
+  reads the first table back through the project's REST API with the public
+  (anon) key, right after the step that creates the table. A person or a
+  coding agent can prove the backend answers from any terminal before writing
+  app code. Also present in `next_steps` with `--json`.
+- `package.json`: description and keywords now say what the package does
+  (database, auth, storage, realtime, transactional email, MCP, coding agents)
+  so npm search finds it for those. No API change.
+
 ## 0.3.3 (2026-11-27)
 
 - README/`package.json` homepage: added `?ref=npm` to the scribase.com link so

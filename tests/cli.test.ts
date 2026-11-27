@@ -260,7 +260,8 @@ describe('init --temp', () => {
     // The first next step works on an empty database: it creates the table
     // the second step queries. No step reads a table nobody created.
     assert.match(result.next_steps[0] ?? '', /^create your first table .*npx scribase sql "create table notes /);
-    assert.match(result.next_steps[1] ?? '', /supabase\.from\('notes'\)\.select\(\)/);
+    assert.match(result.next_steps[1] ?? '', /^make your first request .*curl ".*\/rest\/v1\/notes\?select=\*" -H "apikey: /);
+    assert.match(result.next_steps[2] ?? '', /supabase\.from\('notes'\)\.select\(\)/);
     assert.ok(result.next_steps.every((step) => !/todos/.test(step)), 'no step queries a table that does not exist');
 
     const create = calls.find((call) => call.path === '/v1/temporary-projects');

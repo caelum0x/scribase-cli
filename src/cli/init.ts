@@ -49,6 +49,14 @@ export const FIRST_TABLE_SQL =
   'alter table notes enable row level security; ' +
   'create policy notes_read on notes for select using (is_public); ' +
   'grant select on notes to anon, authenticated';
+/**
+ * The curl that reads the first table back through the project's REST API
+ * with the public (anon) key. The anon key is the one that ships in client
+ * code, so printing it is safe; the service role key is never printed.
+ */
+export function firstRequestStep(apiUrl: string, anonKey: string): string {
+  return `make your first request from any terminal (reads the row you just inserted; if it says the table is not found, wait a few seconds and run it again): curl "${apiUrl.replace(/\/+$/, '')}/rest/v1/notes?select=*" -H "apikey: ${anonKey}"`;
+}
 /** How long `--watch` waits for the first request by default (seconds). */
 const DEFAULT_WATCH_SECONDS = 600;
 
@@ -789,7 +797,11 @@ export async function runInit(initial: InitOptions, io: InitIo): Promise<InitRes
   ];
   if (native) {
     nextSteps.splice(1, 1, ...nativeNextSteps(native, provisioned));
-  } else if (!packageJson) {
+  }
+  // One copy-paste line that reaches the backend from any terminal, before a
+  // single line of app code exists. It is the project's first real request.
+  nextSteps.splice(1, 0, firstRequestStep(provisioned.keys.api_url, provisioned.keys.anon_key));
+  if (!native && !packageJson) {
     nextSteps.unshift('run `npm init -y && npm install @supabase/supabase-js` (no package.json here)');
   }
   if (saved.claim_url) {

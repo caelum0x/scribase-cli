@@ -45,7 +45,10 @@ npx scribase doctor                 # check env vars, keys and the connection; o
 
 A new project's database is empty, so init's first next step creates a small
 `notes` table with `npx scribase sql` (row level security on, read-only for
-the public key) and the second queries it with `supabase.from('notes')`.
+the public key), the second is a ready-to-paste `curl` that reads that row
+back through the project's REST API with the public key (your first request,
+before any app code exists), and the third queries it with
+`supabase.from('notes')`.
 `sql` holds back statements that remove data until you add `--confirm`.
 
 ```sh
