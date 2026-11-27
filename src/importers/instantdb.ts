@@ -19,7 +19,7 @@ export interface InstantAccess {
   appId: string;
   /** The app's admin token (Instant dashboard → Admin). Never logged. */
   adminToken: string;
-  /** Override for self-hosted Instant. */
+  /** Override for a privately run Instant deployment. */
   apiUrl?: string;
   /** Injected for tests; defaults to the global `fetch`. */
   fetch?: typeof fetch;
