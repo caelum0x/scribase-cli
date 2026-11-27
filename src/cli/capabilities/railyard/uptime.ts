@@ -8,6 +8,7 @@
 import type { AddIo, AddOptions, AddResult } from '../../add.js';
 import { readEnvValue } from '../../envfile.js';
 import type { SlotAnswer, SlotContext } from './index.js';
+import { toSeconds } from './time.js';
 
 export const WAIT_MS = 180_000;
 const POLL_MS = 10_000;
@@ -17,9 +18,6 @@ const ENV_FILES = ['.env.local', '.env'] as const;
 
 type ReadSlot = (io: AddIo, ctx: SlotContext) => Promise<SlotAnswer>;
 
-function toSeconds(at: string | number): number {
-  return typeof at === 'number' ? at : Math.floor(Date.parse(at) / 1000);
-}
 
 /** The body of the add request: the app's https address when one is known. */
 export function uptimeBody(io: AddIo): Record<string, string> {

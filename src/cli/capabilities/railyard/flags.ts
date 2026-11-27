@@ -10,15 +10,13 @@
 import type { AddIo, AddOptions, AddResult } from '../../add.js';
 import { InitError } from '../../init.js';
 import type { SlotAnswer, SlotContext } from './index.js';
+import { toSeconds } from './time.js';
 
 export const WAIT_MS = 60_000;
 const POLL_MS = 3_000;
 
 type ReadSlot = (io: AddIo, ctx: SlotContext) => Promise<SlotAnswer>;
 
-function toSeconds(at: string | number): number {
-  return typeof at === 'number' ? at : Math.floor(Date.parse(at) / 1000);
-}
 
 /** How the app reads its flags (plain fetch; the SDK polls the same URL). */
 export function readSnippet(envName: string): string {

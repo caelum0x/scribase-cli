@@ -9,14 +9,12 @@
 import type { AddIo, AddOptions, AddResult } from '../../add.js';
 import { InitError } from '../../init.js';
 import type { SlotAnswer, SlotContext } from './index.js';
+import { toSeconds } from './time.js';
 
 const POLL_MS = 3_000;
 
 type ReadSlot = (io: AddIo, ctx: SlotContext) => Promise<SlotAnswer>;
 
-function toSeconds(at: string | number): number {
-  return typeof at === 'number' ? at : Math.floor(Date.parse(at) / 1000);
-}
 
 export async function billingConnect(result: AddResult, io: AddIo, options: AddOptions, ctx: SlotContext, readSlot: ReadSlot): Promise<AddResult> {
   if (result.status !== 'live') return result;

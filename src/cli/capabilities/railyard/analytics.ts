@@ -15,6 +15,7 @@
 import type { AddIo, AddOptions, AddResult } from '../../add.js';
 import { InitError } from '../../init.js';
 import type { SlotAnswer, SlotContext } from './index.js';
+import { toSeconds } from './time.js';
 
 export const PROOF_EVENT = 'scribase_proof';
 export const WAIT_MS = 60_000;
@@ -22,9 +23,6 @@ const POLL_MS = 3_000;
 
 type ReadSlot = (io: AddIo, ctx: SlotContext) => Promise<SlotAnswer>;
 
-function toSeconds(at: string | number): number {
-  return typeof at === 'number' ? at : Math.floor(Date.parse(at) / 1000);
-}
 
 /** The page tag to put in the app's HTML head. */
 export function pageTag(scriptUrl: string, siteKey: string): string {
