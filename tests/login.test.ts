@@ -327,7 +327,7 @@ describe('init when not signed in', () => {
     assert.equal(result.organization_id, 'acme');
     assert.equal(result.project_id, 'shop');
     assert.equal(result.temporary, false);
-    assert.ok(calls.length > 0 && calls.every((call) => call.auth === `Bearer ${TOKEN}`));
+    assert.ok(calls.length > 0 && calls.filter((call) => !call.path.includes("/rest/v1/")).every((call) => call.auth === `Bearer ${TOKEN}`));
     assert.ok(!calls.some((call) => call.path === '/v1/organizations'), 'the approved organization is used');
     assert.ok(!calls.some((call) => call.path.startsWith('/v1/temporary-projects')), 'no temporary project');
   });

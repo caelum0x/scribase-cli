@@ -83,7 +83,9 @@ init:
 
 Connect this app to a Scribase backend in one step: detects Next.js, Expo,
 SvelteKit, Vite or Node, creates (or reuses) a project, writes the env file, installs
-@supabase/supabase-js and writes a client module. Not signed in? You get a
+@supabase/supabase-js and writes a client module. Then it makes the first
+request itself: reads the sample todos table with the public key and prints
+the rows (first_request in --json). Not signed in? You get a
 temporary project for 72 hours, no account needed, and a claim link to keep it
 (sign up, free for 14 days, no card; one project stays free after that; the
 URL and keys stay the same).
@@ -475,6 +477,9 @@ async function main(rawArgv: string[]): Promise<number> {
                 `  keep it     ${result.claim_url}  (sign up, free for 14 days, no card; same URL and keys)`,
               ]
             : []),
+          result.first_request.ok
+            ? `  first call  GET /rest/v1/todos returned ${result.first_request.row_count} row(s), read with the public key`
+            : `  first call  did not work yet (${result.first_request.error ?? 'unknown'})`,
           ...(result.first_request_at === undefined
             ? []
             : result.first_request_at === null

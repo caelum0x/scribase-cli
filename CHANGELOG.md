@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.10 (2026-11-30)
+
+- `npx scribase init` (and `init --temp`) now makes the project's first
+  request itself instead of printing a curl to paste. As soon as the backend
+  is ready it reads the sample `todos` table through the project's REST API
+  with the public key (`GET /rest/v1/todos?select=*`), prints the rows, and
+  returns them in the `--json` output as `first_request` (`ok`, `method`,
+  `url`, `status`, `row_count`, `rows`, and `error` when it did not work).
+  An agent that runs one command now ends with real rows from its own
+  backend, with no browser and no second step. A failed read never fails
+  init: the project is live, `first_request.ok` is `false`, and the first
+  next step is the curl that repeats it.
+
+## 0.3.9 (2026-11-30)
+
+- Package description leads with zero-human signup for coding agents.
+
 ## 0.3.8 (2026-11-30)
 
 - `npx scribase migrate rollback [n]` (default 1): reverts the `n` most

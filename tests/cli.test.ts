@@ -417,7 +417,7 @@ describe('init --temp', () => {
     const result = await runInit(parseInitArgs(['--temp', '--json']), io);
     assert.equal(result.reused, true);
     assert.equal(result.framework, 'vite');
-    assert.ok(calls.every((call) => call.auth === 'Bearer scb_agt_kept'));
+    assert.ok(calls.filter((call) => !call.path.includes('/rest/v1/')).every((call) => call.auth === 'Bearer scb_agt_kept'));
     assert.ok(!calls.some((call) => call.path === '/v1/temporary-projects'), 'no new project');
     assert.deepEqual(runs, [], 'supabase-js already installed');
     assert.equal(readEnvValue(files[`${ROOT}/.env.local`] ?? '', 'VITE_SUPABASE_ANON_KEY'), KEYS.anon_key);
@@ -474,7 +474,7 @@ describe('init with an account', () => {
       region: 'eu-frankfurt',
       postgres_major: 17,
     });
-    assert.ok(calls.every((call) => call.auth === 'Bearer scb_pat_user'));
+    assert.ok(calls.filter((call) => !call.path.includes('/rest/v1/')).every((call) => call.auth === 'Bearer scb_pat_user'));
   });
 
   it('turns a card requirement into a clear next step', async () => {

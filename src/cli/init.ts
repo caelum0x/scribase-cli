@@ -14,7 +14,9 @@
  * It detects the framework (Next.js, Expo, SvelteKit, Vite, plain Node), provisions or
  * reuses a project, writes the framework's env file with the right variable
  * names, installs `@supabase/supabase-js` (Scribase speaks its API), writes a
- * small client module, and prints what to do next — as JSON with `--json`.
+ * small client module, makes the project's first request itself (the sample
+ * `todos` table read with the public key, returned as `first_request`), and
+ * prints what to do next — as JSON with `--json`.
  *
  * All I/O goes through {@link InitIo} so the flow is testable offline.
  */
@@ -58,6 +60,62 @@ export const SAMPLE_TABLE = 'todos';
  */
 export function firstRequestStep(apiUrl: string, anonKey: string): string {
   return `make your first request from any terminal (a new project comes with a sample todos table, so this returns two rows right away): curl "${apiUrl.replace(/\/+$/, '')}/rest/v1/${SAMPLE_TABLE}?select=*" -H "apikey: ${anonKey}"`;
+}
+/** What init's own first request returned (the sample table read with the public key). */
+export interface FirstRequest {
+  /** True when the REST API answered 200 with a JSON array. */
+  ok: boolean;
+  method: 'GET';
+  url: string;
+  /** HTTP status of the last attempt; 0 when the request never reached the API. */
+  status: number;
+  row_count: number;
+  rows: unknown[];
+  /** Why it did not work, when `ok` is false. */
+  error?: string;
+}
+/** Rows kept in the result; the sample table holds two. */
+const FIRST_REQUEST_MAX_ROWS = 20;
+/** Attempts while a just-provisioned gateway route settles. */
+const FIRST_REQUEST_ATTEMPTS = 5;
+const FIRST_REQUEST_RETRY_MS = 1500;
+const FIRST_REQUEST_TIMEOUT_MS = 10_000;
+
+/**
+ * Makes the project's first real request: reads the sample table through the
+ * project's REST API with the public (anon) key, exactly what the app's client
+ * will do. Never throws: init has already succeeded, and a failed read is
+ * reported in the result with the curl to repeat it.
+ */
+export async function makeFirstRequest(io: InitIo, projectUrl: string, anonKey: string): Promise<FirstRequest> {
+  const url = `${projectUrl.replace(/\/+$/, '')}/rest/v1/${SAMPLE_TABLE}?select=*`;
+  let failed: FirstRequest = { ok: false, method: 'GET', url, status: 0, row_count: 0, rows: [], error: 'not attempted' };
+  for (let attempt = 1; attempt <= FIRST_REQUEST_ATTEMPTS; attempt += 1) {
+    try {
+      const response = await io.fetch(url, {
+        method: 'GET',
+        headers: { accept: 'application/json', apikey: anonKey, 'user-agent': 'scribase-init' },
+        signal: AbortSignal.timeout(FIRST_REQUEST_TIMEOUT_MS),
+      });
+      const text = await response.text();
+      let parsed: unknown = null;
+      try {
+        parsed = text.length > 0 ? JSON.parse(text) : null;
+      } catch {
+        parsed = null;
+      }
+      if (response.status === 200 && Array.isArray(parsed)) {
+        return { ok: true, method: 'GET', url, status: 200, row_count: parsed.length, rows: parsed.slice(0, FIRST_REQUEST_MAX_ROWS) };
+      }
+      failed = { ...failed, status: response.status, error: `HTTP ${response.status}: ${text.slice(0, 200)}` };
+      // A refused key or a missing table will not change by asking again.
+      if ([400, 401, 403].includes(response.status)) return failed;
+    } catch (error) {
+      failed = { ...failed, status: 0, error: error instanceof Error ? error.message : 'the request failed' };
+    }
+    if (attempt < FIRST_REQUEST_ATTEMPTS) await io.sleep(FIRST_REQUEST_RETRY_MS);
+  }
+  return failed;
 }
 /** How long `--watch` waits for the first request by default (seconds). */
 const DEFAULT_WATCH_SECONDS = 600;
@@ -151,6 +209,12 @@ export interface InitResult {
   keep?: string;
   /** Measured seconds from the start of init until the backend answered ready. */
   live_in_seconds: number;
+  /**
+   * The first request, made by init itself: the sample `todos` table read with
+   * the public key. `ok: false` (with `error`) when the read did not work; the
+   * project is still live.
+   */
+  first_request: FirstRequest;
   /** With `--watch`: when the app's first request was served (epoch seconds), or null if none came in time. */
   first_request_at?: number | null;
   /** What happened with the linked Vercel project (never fails init). */
@@ -762,6 +826,16 @@ export async function runInit(initial: InitOptions, io: InitIo): Promise<InitRes
     io.log(temporaryNote(saved.expires_at, saved.claim_url));
   }
 
+  // The first request is made here, by init, not left as a line to copy: an
+  // agent that stops after init has still read real rows from its backend.
+  const firstRequest = await makeFirstRequest(io, provisioned.keys.api_url, provisioned.keys.anon_key);
+  if (firstRequest.ok) {
+    io.log(`First request: GET /rest/v1/${SAMPLE_TABLE}?select=* returned ${firstRequest.row_count} row${firstRequest.row_count === 1 ? '' : 's'}`);
+    for (const row of firstRequest.rows) io.log(`  ${JSON.stringify(row)}`);
+  } else {
+    io.log(`First request did not work yet (${firstRequest.error ?? 'unknown'}); the curl in the next steps repeats it.`);
+  }
+
   const vercel = options.vercel ? await pushToVercel(io, provisioned, provisioned.keys.api_url) : { status: 'disabled' as const, targets: [] };
 
   let clientFile: string | null = null;
@@ -794,8 +868,11 @@ export async function runInit(initial: InitOptions, io: InitIo): Promise<InitRes
   const importPath = `./${conventions.clientFile.replace(/\.(ts|js|mjs)$/, '')}`;
   // The first line reaches the backend from any terminal, before a single
   // line of app code exists. It is the project's first real request.
+  const repeatCurl = `curl "${firstRequest.url}" -H "apikey: ${provisioned.keys.anon_key}"`;
   const nextSteps = [
-    firstRequestStep(provisioned.keys.api_url, provisioned.keys.anon_key),
+    firstRequest.ok
+      ? `the first request is done: init read ${firstRequest.row_count} row${firstRequest.row_count === 1 ? '' : 's'} from the sample ${SAMPLE_TABLE} table with the public key (see first_request). Repeat it from any terminal: ${repeatCurl}`
+      : firstRequestStep(provisioned.keys.api_url, provisioned.keys.anon_key),
     `import { supabase } from '${importPath}' and query it: await supabase.from('${SAMPLE_TABLE}').select()`,
     `create a table of your own: npx scribase sql "${FIRST_TABLE_SQL}"`,
     'more tables: `npx scribase sql "<SQL>"`, or tracked migrations with `npx scribase migrate new <name>` then `npx scribase migrate`, or the MCP server',
@@ -836,6 +913,7 @@ export async function runInit(initial: InitOptions, io: InitIo): Promise<InitRes
     ...(saved.expires_at ? { expires_at: saved.expires_at, deleted_at_utc: deletedAtUtc(saved.expires_at) } : {}),
     ...(saved.claim_url && saved.temporary ? { keep: temporaryNote(saved.expires_at, saved.claim_url) } : {}),
     live_in_seconds: liveInSeconds,
+    first_request: firstRequest,
     ...(firstRequestAt !== undefined ? { first_request_at: firstRequestAt } : {}),
     vercel,
     next_steps: nextSteps,

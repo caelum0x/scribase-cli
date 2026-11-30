@@ -52,11 +52,15 @@ npx scribase doctor                 # check env vars, keys and the connection; o
 ```
 
 A new project comes with a small sample `todos` table (row level security on,
-read-only for the public key), so init's first next step is a ready-to-paste
-`curl` that reads it through the project's REST API with the public key (your
-first request, before any app code exists), the second queries it with
-`supabase.from('todos')`, and the third creates a table of your own with
-`npx scribase sql`.
+read-only for the public key), and init makes the first request itself: it
+reads that table through the project's REST API with the public key
+(`GET /rest/v1/todos?select=*`), prints the rows, and puts them in the
+`--json` output as `first_request` (`ok`, `status`, `row_count`, `rows`). No
+curl to paste, no browser: when init exits, the backend has already answered
+a real query. The next steps then query it with `supabase.from('todos')` and
+create a table of your own with `npx scribase sql`. If the read did not work
+(`first_request.ok` is false), the project is still live and the first next
+step is the `curl` that repeats it.
 `sql` holds back statements that remove data until you add `--confirm`.
 
 ```sh

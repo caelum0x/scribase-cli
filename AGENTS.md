@@ -28,7 +28,22 @@ person using the app can claim it later — or never; the database and API
 keep working either way until it expires). Detects the framework (Next.js,
 Expo, Vite, plain Node), writes the right env vars, installs
 `@supabase/supabase-js`, and prints one JSON object — `ok`, `api_url`,
-`env_vars`, `client_file`, `claim_url`, `next_steps`.
+`env_vars`, `client_file`, `claim_url`, `first_request`, `next_steps`.
+
+The first request is made by init, not by you: before it exits it reads the
+sample `todos` table through the project's REST API with the public key
+(`GET /rest/v1/todos?select=*`) and returns the result as `first_request`:
+
+```json
+"first_request": { "ok": true, "method": "GET", "status": 200, "row_count": 2,
+  "url": "https://<project>.scribase.com/rest/v1/todos?select=*",
+  "rows": [{ "id": 1, "task": "Try the API with this sample row", "is_complete": false }] }
+```
+
+`first_request.ok: true` with rows is the proof that the backend answers real
+queries. Do not run a separate curl to check. If it is `false`, the project
+is still live: `first_request.error` says why and the first `next_steps`
+entry is the curl that repeats it.
 
 Already signed in (`SCRIBASE_ACCESS_TOKEN` set, or `scribase login` run
 earlier in this environment)? Drop `--temp`; `init` reuses or creates a
@@ -69,5 +84,5 @@ custom mail server).
 
 Do not report this task done after only writing code that calls an
 `https://api.scribase.com` endpoint: run `init` for real first and keep its
-JSON output as the proof. If email was asked for and the project is still
+JSON output (with `first_request.rows`) as the proof. If email was asked for and the project is still
 unclaimed, report the database as done and email as waiting on the claim.
