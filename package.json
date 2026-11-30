@@ -1,7 +1,7 @@
 {
   "name": "scribase",
   "version": "0.3.8",
-  "description": "A backend for your app in one command: Postgres, auth, storage, realtime, functions and a Resend-compatible email API. npx scribase init gives a coding agent a live backend with no account. Works with supabase-js. Also the typed client for the Scribase /v1 API.",
+  "description": "The CLI a coding agent uses to provision its own backend with zero human signup: npx scribase init --temp gives Postgres, auth, storage, realtime and a Resend-compatible email API with no account. Works with supabase-js. Also the typed client for the Scribase /v1 API.",
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
