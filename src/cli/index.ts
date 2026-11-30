@@ -22,6 +22,7 @@ import { formatDoctor, runDoctor } from './doctor.js';
 import { InitError, parseInitArgs, runInit } from './init.js';
 import { formatMigrate, MIGRATIONS_DIR, parseMigrateArgs, runMigrate } from './migrate.js';
 import { formatSql, parseSqlArgs, runSql } from './sql.js';
+import { formatUndo, parseUndoArgs, runUndo } from './undo.js';
 import type { InitIo } from './init.js';
 import type { SpawnOutcome } from './vercel.js';
 import { vercelLine } from './vercel.js';
@@ -35,6 +36,7 @@ const HELP = `Usage: npx scribase init [options]
        npx scribase migrate new <name>  (scaffold a migration file)
        npx scribase migrate [--dry-run] [--json]  (plan, lint and apply pending ones)
        npx scribase migrate rollback [n] [--dry-run] [--json]  (revert the last n applied, default 1)
+       npx scribase undo [--no-activate] [--json]  (restore the snapshot from right before the last apply)
        npx scribase env [list|get [<environment>]] [--json]   (this project's environments)
        npx scribase branch [list|create|url|reset|delete] ... (see npx scribase branch --help)
        npx scribase ota <deploy|rollback|status> [-p ios|android] (see npx scribase ota --help)
@@ -63,6 +65,12 @@ safe: already-applied files are skipped. \`--dry-run\` plans and lints only.
 migrations by running their stored \`-- down\` SQL, through the exact same
 route and production-approval gate as any other migration; refused when one
 has no down SQL.
+
+undo: restores the real pg_dump snapshot Scribase takes automatically right
+before every \`migrate\` apply. If the environment already held data (the
+normal case), the restore lands in a new sibling database and this command
+tries to activate it itself; add \`--no-activate\` to only restore and get the
+one manual step instead.
 
 connect: writes the Scribase MCP server into every AI coding tool this
 machine has (Claude Code, Cursor, VS Code, Codex, Windsurf, Zed) — one
@@ -391,6 +399,30 @@ async function migrate(argv: string[]): Promise<number> {
   }
 }
 
+async function undo(argv: string[]): Promise<number> {
+  const json = argv.includes('--json');
+  const readFile = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : null);
+  try {
+    const result = await runUndo(parseUndoArgs(argv), {
+      cwd: process.cwd(),
+      env: process.env,
+      fetch: globalThis.fetch.bind(globalThis),
+      readFile,
+      credentials: () => readCredentials(process.env),
+    });
+    process.stdout.write(json ? `${JSON.stringify(result)}\n` : formatUndo(result));
+    return 0;
+  } catch (error) {
+    const failure =
+      error instanceof InitError
+        ? { code: error.code, message: error.message, next: error.next ?? null }
+        : { code: 'unexpected_error', message: (error as Error).message, next: null };
+    if (json) process.stdout.write(`${JSON.stringify({ ok: false, error: failure })}\n`);
+    else process.stderr.write(`scribase undo: ${failure.message}\n${failure.next ? `  next: ${failure.next}\n` : ''}`);
+    return 1;
+  }
+}
+
 async function main(rawArgv: string[]): Promise<number> {
   // --verbose works on every command: it turns on the notes about which
   // token was used (see token.ts). It is not passed on to the command.
@@ -446,9 +478,16 @@ async function main(rawArgv: string[]): Promise<number> {
     }
     return migrate(rest);
   }
+  if (command === 'undo') {
+    if (rest.includes('--help') || rest.includes('-h')) {
+      process.stdout.write(HELP);
+      return 0;
+    }
+    return undo(rest);
+  }
   if (command !== 'init') {
     process.stderr.write(
-      `scribase: the npm package has \`init\`, \`add\`, \`deploy\`, \`ota\`, \`connect\`, \`sql\`, \`migrate\`, \`env\`, \`branch\`, \`doctor\` and \`login\`. For \`${command}\`, install the full CLI: https://scribase.com/docs/cli\n`,
+      `scribase: the npm package has \`init\`, \`add\`, \`deploy\`, \`ota\`, \`connect\`, \`sql\`, \`migrate\`, \`undo\`, \`env\`, \`branch\`, \`doctor\` and \`login\`. For \`${command}\`, install the full CLI: https://scribase.com/docs/cli\n`,
     );
     return 2;
   }

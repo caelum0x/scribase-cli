@@ -141,6 +141,30 @@ replays the same rollback. Refused with a clear error when the target
 migration has no down SQL, or when asked to roll back more than are
 applied.
 
+## `npx scribase undo`
+
+Scribase takes a real `pg_dump` snapshot of the environment automatically
+right before every `migrate` apply — the same backup/restore executor the
+backups screen's manual restore already uses, not a separate one. `undo`
+restores the latest snapshot not yet used:
+
+```bash
+npx scribase undo                 # restore the snapshot from right before the last apply
+npx scribase undo --no-activate   # only restore; print the manual activate step instead
+```
+
+If the environment already held data — true for every real project by the
+time there is anything to undo — the restore lands in a new sibling
+database rather than overwriting the live one in place, and `undo` tries
+the one remaining step itself: `POST .../restores/{id}/activate`, which
+makes that database the one the environment serves. That call succeeds with
+this folder's own token when it has `project:*:admin` and the account has
+no MFA factor (the common case for an agent-created or just-claimed
+project); otherwise `undo` prints the one manual step instead of failing —
+the data is already safely restored either way, nothing is lost. Neon and
+Supabase ship backups and branching; neither ties a snapshot to "what did
+the agent just do, put it back."
+
 ## `npx scribase add email`: transactional email
 
 ```bash

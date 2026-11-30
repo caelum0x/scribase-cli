@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.11 (2026-11-30)
+
+- `npx scribase undo`: Scribase now takes a real `pg_dump` snapshot of the
+  environment automatically right before every `migrate` apply (a full run
+  or a single `append`), through the same backup executor the backups
+  screen's manual restore already uses. `undo` restores the latest one not
+  yet used. When the environment already holds data (true for every real
+  project by the time there is anything to undo), the restore lands in a
+  new sibling database and this command tries the one remaining step
+  itself — making that database the one the environment serves
+  (`POST .../restores/{id}/activate`) — best effort with this folder's own
+  token; `--no-activate` skips that and only restores. Neon and Supabase
+  ship backups and branching; neither ties a snapshot to "what did the
+  agent just do, put it back."
+
 ## 0.3.10 (2026-11-30)
 
 - `npx scribase init` (and `init --temp`) now makes the project's first
