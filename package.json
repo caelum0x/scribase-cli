@@ -1,6 +1,6 @@
 {
   "name": "scribase",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "description": "The CLI a coding agent uses to provision its own backend with zero human signup: npx scribase init --temp gives Postgres, auth, storage, realtime and a Resend-compatible email API with no account. Works with supabase-js. Also the typed client for the Scribase /v1 API.",
   "license": "Apache-2.0",
   "type": "module",
