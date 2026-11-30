@@ -2,16 +2,24 @@
 
 ![scribase env create, then scribase env get showing phase: ready](https://assets.scribase.com/clips/scribase-loop-6s-readme-20261117.gif)
 
-Supabase gives you a database and sign-in. Scribase is the whole backend for
-your app: Postgres, Auth, Storage, Realtime, Functions and migrations behind
-one flat price per project, with copy-on-write branching and an agent-native
-CLI/SDK/MCP surface built in from day one.
+`npx scribase init` gives a coding agent a live backend — Postgres, Auth,
+Storage — with zero human signup (`--temp`: a 72-hour project, no form, no
+card). Every new table is row-level-security required by default:
+`scribase migrate` blocks a `public`-schema table with no RLS policy before
+anything runs. A destructive push to a production environment from a
+non-admin agent token waits for the project's named human approver to say
+yes before it executes, instead of running unattended. Toolgate, the sibling
+agent-tool gateway, runs on the same model: one key, each tool's price shown
+and held before it runs, spend caps enforced server-side.
 
 This repo is the `npx scribase` CLI and the typed, fetch-based TypeScript
 client for the [Scribase](https://scribase.com?ref=npm) management `/v1` API, both
 shipped as the single `scribase` npm package. It talks to the same public
 `https://api.scribase.com` endpoint the dashboard and console use — nothing
-in this repo runs a database or a control plane itself.
+in this repo runs a database or a control plane itself. It also works with
+`@supabase/supabase-js`: `init` writes the same env var names and installs
+that client, so your generated code and REST calls are compatible with
+Supabase's.
 
 - **Zero runtime dependencies.** A thin, typed wrapper over `fetch`.
 - **Contract-first core.** `src/types.gen.ts` is emitted from
