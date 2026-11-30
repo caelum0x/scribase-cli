@@ -5,10 +5,13 @@
  * route — the same route the generated SDK's `client.migrations` resource
  * wraps (`POST .../migrations`), finally wired to this binary.
  *
- *   npx scribase migrate new <name>   scaffold a timestamped migration file
- *   npx scribase migrate              plan, lint and apply every migration
- *                                     not yet in this environment's ledger
- *   npx scribase migrate --dry-run    plan and lint only; nothing runs
+ *   npx scribase migrate new <name>     scaffold a timestamped migration file
+ *   npx scribase migrate                plan, lint and apply every migration
+ *                                        not yet in this environment's ledger
+ *   npx scribase migrate rollback [n]   revert the last n applied migrations
+ *                                        (default 1) by running their stored
+ *                                        down SQL
+ *   npx scribase migrate --dry-run      plan and lint only; nothing runs
  *
  * This replaces the old next-step dead end ("SQL migrations ... with
  * `scribase db push` from the full CLI") with something that works from this
@@ -18,6 +21,18 @@
  * drift), so this is always safe to re-run. A table in the `public` schema
  * with no RLS policy is blocked before anything executes (`missing_rls`),
  * same as it would be for a hand-written `scribase sql` script.
+ *
+ * `rollback` reverts the most recently applied migrations by running their
+ * stored `-- down` SQL — but there is no separate server endpoint for this:
+ * the control plane only ever appends to `orion.schema_migrations`, never
+ * deletes a row over the network, so this writes the down SQL to a new,
+ * normal migration file (`<new version>_rollback_<name>.sql`) and sends it
+ * through the exact same `POST .../migrations` route and the exact same
+ * destructive-push production-approval gate any other migration already
+ * goes through — a rollback is just another tracked, forward migration, not
+ * a special, less-audited path. That also means it is recorded on disk like
+ * every other file here, so every other environment that later runs
+ * `migrate` replays the same rollback.
  */
 
 import { refusedHint, resolveToken } from './token.js';
@@ -38,9 +53,11 @@ const FILE_PATTERN = /^(\d+)_(.+)\.sql$/;
 const DOWN_MARKER = /^[ \t]*--[ \t]*down[ \t]*$/im;
 
 export interface MigrateOptions {
-  action: 'new' | 'run';
+  action: 'new' | 'run' | 'rollback';
   /** `new` only: the name given on the command line. */
   name?: string;
+  /** `rollback` only: how many of the most recently applied migrations to revert. Defaults to 1. */
+  count?: number;
   dryRun: boolean;
   json: boolean;
 }
@@ -70,6 +87,18 @@ export type MigrateResult =
       applied: number[];
       /** True when a `BLOCK` finding stopped every pending migration from applying. */
       blocked: boolean;
+    }
+  | {
+      ok: true;
+      action: 'rollback';
+      dryRun: boolean;
+      /** The applied migrations this command reverts, most recently applied first. */
+      targets: { version: number; name: string }[];
+      plan: RunMigrationsResult['plan'];
+      lintFindings: MigrationLintFinding[];
+      applied: number[];
+      /** True when a `BLOCK` finding stopped the rollback from applying. */
+      blocked: boolean;
     };
 
 interface ProjectState {
@@ -91,6 +120,24 @@ export function parseMigrateArgs(argv: string[]): MigrateOptions {
     const name = positional[1];
     if (!name) throw new InitError('invalid_argument', 'no migration name given', 'run `npx scribase migrate new <name>`, e.g. `npx scribase migrate new add_notes`');
     return { action: 'new', name, dryRun: false, json };
+  }
+  if (positional[0] === 'rollback') {
+    const countArg = positional[1];
+    let count = 1;
+    if (countArg !== undefined) {
+      if (!/^[1-9][0-9]*$/.test(countArg)) {
+        throw new InitError(
+          'invalid_argument',
+          `invalid rollback count "${countArg}"`,
+          'run `npx scribase migrate rollback <n>` with a positive whole number, e.g. `npx scribase migrate rollback 2`',
+        );
+      }
+      count = Number(countArg);
+    }
+    if (positional.length > 2) {
+      throw new InitError('invalid_argument', `unknown argument ${positional[2]}`, 'run `npx scribase migrate --help`');
+    }
+    return { action: 'rollback', count, dryRun, json };
   }
   if (positional.length > 0 && positional[0] !== 'up') {
     throw new InitError('invalid_argument', `unknown argument ${positional[0]}`, 'run `npx scribase migrate --help`');
@@ -215,23 +262,40 @@ function readLocalMigrations(io: MigrateIo): MigrationInput[] {
   return parsed.sort((left, right) => (BigInt(left.version) < BigInt(right.version) ? -1 : BigInt(left.version) > BigInt(right.version) ? 1 : 0));
 }
 
-/** `run`: sends every local migration file to this folder's project; the server plans, lints and (unless `--dry-run`) applies. */
-async function runRun(options: MigrateOptions, io: MigrateIo): Promise<MigrateResult> {
-  const migrations = readLocalMigrations(io);
-  if (migrations.length === 0) {
-    return { ok: true, action: 'run', dryRun: options.dryRun, files: 0, plan: { steps: [] }, lintFindings: [], applied: [], blocked: false };
-  }
-  const project = readProject(io);
-  const resolved: ResolvedToken | undefined = resolveToken(io);
-  const token = resolved?.token;
-  if (!token) {
-    throw new InitError('not_signed_in', 'no Scribase token for this folder', 'run `npx scribase login`, or `npx scribase init` here');
-  }
-  const apiUrl = authenticatedApiUrl(io, project.api_url);
-  const path =
+interface SendMigrationsResult {
+  plan: RunMigrationsResult['plan'];
+  lintFindings: MigrationLintFinding[];
+  applied: number[];
+}
+
+function migrationsPath(project: ProjectState): string {
+  return (
     `/v1/organizations/${encodeURIComponent(project.organization_id)}` +
     `/projects/${encodeURIComponent(project.project_id)}` +
-    `/environments/${encodeURIComponent(project.environment_id)}/migrations`;
+    `/environments/${encodeURIComponent(project.environment_id)}/migrations`
+  );
+}
+
+/** Resolves this folder's token, or throws the same `not_signed_in` error every migrate call gives. */
+function requireToken(io: MigrateIo): { resolved: ResolvedToken; token: string } {
+  const resolved: ResolvedToken | undefined = resolveToken(io);
+  const token = resolved?.token;
+  if (!resolved || !token) {
+    throw new InitError('not_signed_in', 'no Scribase token for this folder', 'run `npx scribase login`, or `npx scribase init` here');
+  }
+  return { resolved, token };
+}
+
+/**
+ * `POST .../migrations`: plan, lint and (when `apply`) run the given migrations against this
+ * folder's project. Shared by `run` and `rollback` — a rollback is sent through this exact same
+ * route, so it passes through the exact same destructive-push production-approval gate the
+ * server already applies to any other migration that would change data or drop something.
+ */
+async function sendMigrations(migrations: MigrationInput[], apply: boolean, project: ProjectState, io: MigrateIo): Promise<SendMigrationsResult> {
+  const { resolved, token } = requireToken(io);
+  const apiUrl = authenticatedApiUrl(io, project.api_url);
+  const path = migrationsPath(project);
   let response: Response;
   try {
     response = await io.fetch(`${apiUrl}${path}`, {
@@ -242,7 +306,7 @@ async function runRun(options: MigrateOptions, io: MigrateIo): Promise<MigrateRe
         'user-agent': 'scribase-migrate',
         authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ migrations, apply: !options.dryRun }),
+      body: JSON.stringify({ migrations, apply }),
     });
   } catch (error) {
     throw new InitError('network_error', `could not reach ${apiUrl}: ${(error as Error).message}`, 'check your connection or SCRIBASE_API_URL');
@@ -259,14 +323,155 @@ async function runRun(options: MigrateOptions, io: MigrateIo): Promise<MigrateRe
   const plan = value.plan && Array.isArray(value.plan.steps) ? value.plan : { steps: [] };
   const lintFindings = Array.isArray(value.lintFindings) ? value.lintFindings : [];
   const applied = Array.isArray(value.applied) ? value.applied : [];
+  return { plan, lintFindings, applied };
+}
+
+/** `run`: sends every local migration file to this folder's project; the server plans, lints and (unless `--dry-run`) applies. */
+async function runRun(options: MigrateOptions, io: MigrateIo): Promise<MigrateResult> {
+  const migrations = readLocalMigrations(io);
+  if (migrations.length === 0) {
+    return { ok: true, action: 'run', dryRun: options.dryRun, files: 0, plan: { steps: [] }, lintFindings: [], applied: [], blocked: false };
+  }
+  const project = readProject(io);
+  const { plan, lintFindings, applied } = await sendMigrations(migrations, !options.dryRun, project, io);
   const blocking = lintFindings.some((finding) => finding.severity === 'BLOCK');
   const blocked = !options.dryRun && plan.steps.length > 0 && applied.length === 0 && blocking;
   return { ok: true, action: 'run', dryRun: options.dryRun, files: migrations.length, plan, lintFindings, applied, blocked };
 }
 
-/** Runs `new` (pure filesystem) or `run` (plan/lint/apply against the control plane). */
+interface LedgerEntry {
+  version: number;
+  name: string;
+}
+
+/** `GET .../migrations`: this environment's applied ledger, as the local `version`/`name` pair `rollback` needs to pick its targets. */
+async function fetchAppliedLedger(project: ProjectState, io: MigrateIo): Promise<LedgerEntry[]> {
+  const { resolved, token } = requireToken(io);
+  const apiUrl = authenticatedApiUrl(io, project.api_url);
+  const path = migrationsPath(project);
+  let response: Response;
+  try {
+    response = await io.fetch(`${apiUrl}${path}`, {
+      method: 'GET',
+      headers: { accept: 'application/json', 'user-agent': 'scribase-migrate', authorization: `Bearer ${token}` },
+    });
+  } catch (error) {
+    throw new InitError('network_error', `could not reach ${apiUrl}: ${(error as Error).message}`, 'check your connection or SCRIBASE_API_URL');
+  }
+  const text = await response.text();
+  let body: unknown = null;
+  try {
+    body = text ? JSON.parse(text) : null;
+  } catch {
+    body = { detail: text.slice(0, 200) };
+  }
+  if (response.status !== 200) throw failure(response.status, body, refusedHint(resolved, io.env));
+  const value = (body ?? {}) as { migrations?: unknown };
+  const entries = Array.isArray(value.migrations) ? value.migrations : [];
+  return entries
+    .map((entry) => entry as { version?: unknown; name?: unknown })
+    .filter((entry): entry is { version: number; name: string } => typeof entry.version === 'number' && typeof entry.name === 'string')
+    .map((entry) => ({ version: entry.version, name: entry.name }));
+}
+
+/**
+ * `rollback`: reverts the `count` most recently applied migrations. There is no server route
+ * that deletes a ledger row over the network (`orion.schema_migrations` is append-only from
+ * here), so each target's stored `-- down` SQL is written to disk as a brand new, ordinary
+ * migration file and sent through the exact same `sendMigrations` call `run` uses — the
+ * rollback is itself a tracked migration, applied through the same plan/lint/apply route and
+ * the same production-approval gate, not a special path that bypasses either.
+ */
+async function runRollback(options: MigrateOptions, io: MigrateIo): Promise<MigrateResult> {
+  const count = options.count ?? 1;
+  const project = readProject(io);
+  const ledger = await fetchAppliedLedger(project, io);
+  if (ledger.length === 0) {
+    throw new InitError('nothing_applied', 'no migrations have been applied to this environment yet', 'run `npx scribase migrate` first');
+  }
+  if (count > ledger.length) {
+    throw new InitError(
+      'invalid_argument',
+      `only ${ledger.length} migration(s) are applied; cannot roll back ${count}`,
+      `run \`npx scribase migrate rollback ${ledger.length}\` to roll back everything that is applied`,
+    );
+  }
+  const targets = [...ledger].sort((left, right) => right.version - left.version).slice(0, count);
+
+  const localMigrations = readLocalMigrations(io);
+  const localByVersion = new Map(localMigrations.map((migration) => [migration.version, migration] as const));
+  // Fail fast, before writing or sending anything: every target needs both its original file
+  // (to read the down SQL from) and a non-empty down section in it.
+  for (const target of targets) {
+    const match = localByVersion.get(String(target.version));
+    if (!match) {
+      throw new InitError(
+        'rollback_missing_file',
+        `no local migration file for version ${target.version} (${target.name}); its down SQL is unknown on this machine`,
+        `restore ${MIGRATIONS_DIR}/${target.version}_${target.name}.sql here, or roll back from a checkout that has it`,
+      );
+    }
+    if (!match.down) {
+      throw new InitError(
+        'irreversible_migration',
+        `migration ${target.version}_${target.name} has no down SQL; nothing to roll back`,
+        `add a \`-- down\` section with the SQL that undoes it to ${MIGRATIONS_DIR}/${target.version}_${target.name}.sql, or revert it by hand`,
+      );
+    }
+  }
+
+  // The new rollback files' versions must sort after every version this environment or this
+  // folder already knows about, local or applied, so they are the next, not a past, step.
+  const known = [...localMigrations.map((migration) => BigInt(migration.version)), ...ledger.map((entry) => BigInt(entry.version))];
+  const highest = known.reduce((max, value) => (value > max ? value : max), 0n);
+  let nextVersion = BigInt(versionFor(io.now()));
+  if (nextVersion <= highest) nextVersion = highest + 1n;
+
+  const synthetic = targets.map((target, index) => {
+    const match = localByVersion.get(String(target.version));
+    const version = (nextVersion + BigInt(index)).toString();
+    const name = `rollback_${target.name}`;
+    const up = [
+      `-- rollback of ${target.version}_${target.name}`,
+      '--',
+      "-- Written by `npx scribase migrate rollback`: the down SQL stored in that",
+      '-- migration\'s file, sent as a brand new forward migration so the reversal is',
+      `-- tracked in ${MIGRATIONS_DIR}/ and replays the same way in every other`,
+      '-- environment, exactly like any other file here.',
+      '',
+      (match?.down ?? '').trim(),
+      '',
+    ].join('\n');
+    return { version, name, up, path: join(join(io.cwd, MIGRATIONS_DIR), `${version}_${name}.sql`) };
+  });
+
+  if (!options.dryRun) {
+    for (const file of synthetic) io.writeFile(file.path, file.up);
+  }
+
+  const migrations: MigrationInput[] = [...localMigrations, ...synthetic.map(({ version, name, up }) => ({ version, name, up }))].sort((left, right) =>
+    BigInt(left.version) < BigInt(right.version) ? -1 : BigInt(left.version) > BigInt(right.version) ? 1 : 0,
+  );
+
+  const { plan, lintFindings, applied } = await sendMigrations(migrations, !options.dryRun, project, io);
+  const blocking = lintFindings.some((finding) => finding.severity === 'BLOCK');
+  const blocked = !options.dryRun && plan.steps.length > 0 && applied.length === 0 && blocking;
+  return {
+    ok: true,
+    action: 'rollback',
+    dryRun: options.dryRun,
+    targets: targets.map((target) => ({ version: target.version, name: target.name })),
+    plan,
+    lintFindings,
+    applied,
+    blocked,
+  };
+}
+
+/** Runs `new` (pure filesystem), `run`, or `rollback` (both plan/lint/apply against the control plane). */
 export async function runMigrate(options: MigrateOptions, io: MigrateIo): Promise<MigrateResult> {
   if (options.action === 'new') return runNew(options.name as string, io);
+  if (options.action === 'rollback') return runRollback(options, io);
   return runRun(options, io);
 }
 
@@ -274,6 +479,29 @@ export async function runMigrate(options: MigrateOptions, io: MigrateIo): Promis
 export function formatMigrate(result: MigrateResult): string {
   if (result.action === 'new') {
     return [`Created ${MIGRATIONS_DIR}/${result.version}_${result.name}.sql`, 'Edit it, then run `npx scribase migrate` (or `--dry-run` to preview first).', ''].join('\n');
+  }
+  if (result.action === 'rollback') {
+    const label = result.targets.map((target) => `${target.version}_${target.name}`).join(', ');
+    const lines: string[] = [];
+    if (result.blocked) {
+      lines.push(`Rollback blocked, nothing reverted: ${label}.`);
+    } else if (result.dryRun) {
+      lines.push(`Would roll back ${result.targets.length} migration(s): ${label}.`);
+    } else {
+      lines.push(`Rolled back ${result.targets.length} migration(s): ${label}.`);
+    }
+    for (const finding of result.lintFindings) {
+      lines.push(`  [${finding.severity}] ${finding.rule}: ${finding.message} (${finding.subject}:${finding.line})`);
+    }
+    if (result.blocked) {
+      lines.push('Nothing reverted: a BLOCK finding above stops the rollback until it is fixed.');
+    } else if (result.dryRun) {
+      lines.push('Dry run: nothing written or applied. Run the same command without --dry-run to roll it back for real.');
+    } else {
+      lines.push('The REST API reloads its schema right after; if a query still sees the old shape, retry in a few seconds.');
+    }
+    lines.push('');
+    return lines.join('\n');
   }
   if (result.files === 0) {
     return [`No migration files in ${MIGRATIONS_DIR}/. Run \`npx scribase migrate new <name>\` to create one.`, ''].join('\n');

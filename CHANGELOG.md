@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.8 (2026-11-30)
+
+- `npx scribase migrate rollback [n]` (default 1): reverts the `n` most
+  recently applied migrations by running their stored `-- down` SQL. There is
+  no server route that deletes a ledger row over the network, so it writes
+  the down SQL to disk as a brand new migration file
+  (`<new version>_rollback_<name>.sql`) and sends it through the exact same
+  `POST .../migrations` route — and the exact same destructive-push
+  production-approval gate — any other migration already goes through, so
+  every other environment that later runs `migrate` replays the same
+  rollback. Refused with a clear error when the target migration has no down
+  SQL, or when asked to roll back more than are applied. `--dry-run` previews
+  without writing or applying anything. `--json` for scripts and agents.
+
 ## 0.3.7 (2026-11-27)
 
 - Security: commands that use a stored `scribase login` token or a shell

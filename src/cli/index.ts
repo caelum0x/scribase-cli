@@ -34,6 +34,7 @@ const HELP = `Usage: npx scribase init [options]
        npx scribase sql "<SQL>" [--file <path>] [--confirm] [--json]
        npx scribase migrate new <name>  (scaffold a migration file)
        npx scribase migrate [--dry-run] [--json]  (plan, lint and apply pending ones)
+       npx scribase migrate rollback [n] [--dry-run] [--json]  (revert the last n applied, default 1)
        npx scribase env [list|get [<environment>]] [--json]   (this project's environments)
        npx scribase branch [list|create|url|reset|delete] ... (see npx scribase branch --help)
        npx scribase ota <deploy|rollback|status> [-p ios|android] (see npx scribase ota --help)
@@ -58,6 +59,10 @@ local file, oldest first, to this folder's project, which plans, lints (a
 public table with no RLS policy blocks the whole run) and applies whatever
 is not already in that environment's migration ledger. Re-running is always
 safe: already-applied files are skipped. \`--dry-run\` plans and lints only.
+\`migrate rollback [n]\` (default 1) reverts the n most recently applied
+migrations by running their stored \`-- down\` SQL, through the exact same
+route and production-approval gate as any other migration; refused when one
+has no down SQL.
 
 connect: writes the Scribase MCP server into every AI coding tool this
 machine has (Claude Code, Cursor, VS Code, Codex, Windsurf, Zed) — one
@@ -372,7 +377,7 @@ async function migrate(argv: string[]): Promise<number> {
       now: () => new Date(),
     });
     process.stdout.write(json ? `${JSON.stringify(result)}\n` : formatMigrate(result));
-    return result.action === 'run' && result.blocked ? 3 : 0;
+    return (result.action === 'run' || result.action === 'rollback') && result.blocked ? 3 : 0;
   } catch (error) {
     const failure =
       error instanceof InitError

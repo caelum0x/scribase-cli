@@ -85,6 +85,50 @@ development, preview and production, using `VERCEL_TOKEN` or the signed-in
 `not_linked`, `no_credentials`, `failed`). It never fails init; `--no-vercel`
 turns it off.
 
+## `npx scribase migrate`
+
+Tracked, repeatable SQL migrations in `supabase/migrations/*.sql`:
+
+```bash
+npx scribase migrate new add_notes    # scaffold supabase/migrations/<version>_add_notes.sql
+npx scribase migrate                  # send every local file, oldest first; plan, lint, apply
+npx scribase migrate --dry-run        # plan and lint only; nothing runs
+npx scribase migrate rollback         # revert the most recently applied migration
+npx scribase migrate rollback 2       # revert the last 2 applied migrations
+npx scribase migrate rollback --dry-run   # preview a rollback; nothing written or applied
+```
+
+Re-running `migrate` is always safe: already-applied files are skipped, and a
+changed already-applied file aborts the whole run (checksum drift) rather
+than silently diverging. A `public`-schema table with no row-level security
+policy is blocked before anything executes (`missing_rls`), same as every
+other lint rule (`permissive_policy`, `no_with_check`, `security_definer`,
+`public_grant`).
+
+`rollback` reverts the `n` most recently applied migrations (default 1) by
+running their stored `-- down` SQL — the optional second half of a migration
+file, after a `-- down` marker:
+
+```sql
+create table public.notes (id bigint generated always as identity primary key, body text);
+alter table public.notes enable row level security;
+create policy notes_select_own on public.notes for select using (auth.uid() is not null);
+
+-- down
+drop table public.notes;
+```
+
+There is no separate server route that deletes a ledger row over the
+network, so `rollback` writes the down SQL to disk as a brand new, ordinary
+migration file (`<new version>_rollback_<name>.sql`) and sends it through
+the exact same `POST .../migrations` route — and the exact same
+destructive-push production-approval gate — any other migration already
+goes through. A rollback is itself a tracked migration, not a special path
+that bypasses either; every other environment that later runs `migrate`
+replays the same rollback. Refused with a clear error when the target
+migration has no down SQL, or when asked to roll back more than are
+applied.
+
 ## `npx scribase add email`: transactional email
 
 ```bash

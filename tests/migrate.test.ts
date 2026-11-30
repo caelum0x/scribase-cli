@@ -31,15 +31,19 @@ interface Written {
   contents: string;
 }
 
+type Answer = { status: number; body: unknown };
+
 function io(
   files: Record<string, string>,
   migrationFiles: string[],
-  answer: { status: number; body: unknown } | null,
+  answer: Answer | Answer[] | null,
   env: Record<string, string> = {},
   stored: { token?: string } = {},
+  now: Date = new Date('2026-10-29T12:34:56Z'),
 ) {
   const seen: Seen[] = [];
   const written: Written[] = [];
+  const queue = answer === null ? [] : Array.isArray(answer) ? [...answer] : null;
   const value: MigrateIo = {
     cwd: ROOT,
     env,
@@ -47,10 +51,14 @@ function io(
       seen.push({
         url: String(url),
         auth: new Headers(init?.headers).get('authorization'),
-        body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+        body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {},
       });
-      if (!answer) throw new Error('unexpected network call');
-      return new Response(JSON.stringify(answer.body), { status: answer.status });
+      // A single `answer` object answers every call the same way (every existing test does
+      // exactly one network call); a queue answers each call in order — `rollback` makes a
+      // GET (the applied ledger) followed by a POST (the push), in that order.
+      const next = queue ? queue.shift() : answer;
+      if (!next) throw new Error('unexpected network call');
+      return new Response(JSON.stringify(next.body), { status: next.status });
     }) as typeof fetch,
     readFile: (path) => files[path] ?? null,
     writeFile: (path, contents) => {
@@ -59,7 +67,7 @@ function io(
     },
     listMigrationFiles: () => migrationFiles,
     credentials: () => ({ apiUrl: 'https://api.example.test', ...stored }),
-    now: () => new Date('2026-10-29T12:34:56Z'),
+    now: () => now,
   };
   return { io: value, seen, written };
 }
@@ -81,6 +89,23 @@ describe('scribase migrate arguments', () => {
     assert.throws(() => parseMigrateArgs(['new']), (error: unknown) => error instanceof InitError && error.code === 'invalid_argument' && /name/.test(error.message));
     assert.throws(() => parseMigrateArgs(['down']), (error: unknown) => error instanceof InitError && error.code === 'invalid_argument');
     assert.throws(() => parseMigrateArgs(['--force']), (error: unknown) => error instanceof InitError && /--force/.test(error.message));
+  });
+
+  it('parses `rollback` with a default count of 1, an explicit count, and --dry-run/--json', () => {
+    assert.deepEqual(parseMigrateArgs(['rollback']), { action: 'rollback', count: 1, dryRun: false, json: false });
+    assert.deepEqual(parseMigrateArgs(['rollback', '2']), { action: 'rollback', count: 2, dryRun: false, json: false });
+    assert.deepEqual(parseMigrateArgs(['rollback', '3', '--dry-run', '--json']), { action: 'rollback', count: 3, dryRun: true, json: true });
+  });
+
+  it('rejects a non-numeric, zero, or extra `rollback` argument', () => {
+    for (const bad of ['0', '-1', 'two', '1.5']) {
+      assert.throws(
+        () => parseMigrateArgs(['rollback', bad]),
+        (error: unknown) => error instanceof InitError && error.code === 'invalid_argument' && /rollback count/.test(error.message),
+        bad,
+      );
+    }
+    assert.throws(() => parseMigrateArgs(['rollback', '1', 'extra']), (error: unknown) => error instanceof InitError && error.code === 'invalid_argument');
   });
 });
 
@@ -213,5 +238,174 @@ describe('scribase migrate (run)', () => {
     if (result.action !== 'run') throw new Error('unreachable');
     assert.equal(result.files, 1);
     assert.equal((seen[0]?.body.migrations as unknown[]).length, 1);
+  });
+});
+
+describe('scribase migrate rollback', () => {
+  const ONE_APPLIED = { status: 200, body: { migrations: [{ version: 1, name: 'add_notes', sha256: 'abc', applied_at: 1 }] } };
+  const TWO_APPLIED = {
+    status: 200,
+    body: {
+      migrations: [
+        { version: 1, name: 'add_notes', sha256: 'abc', applied_at: 1 },
+        { version: 2, name: 'add_tags', sha256: 'def', applied_at: 2 },
+      ],
+    },
+  };
+
+  function rollbackResponse(version: number, name: string): Answer {
+    return { status: 200, body: { plan: { steps: [{ version, name, direction: 'up', checksum: 'x' }] }, lintFindings: [], applied: [version] } };
+  }
+
+  it('fetches the ledger (GET), then writes and sends the target migration\'s down SQL as a new forward migration (apply:true)', async () => {
+    const files = {
+      [`${ROOT}/.scribase/project.json`]: STATE,
+      [`${ROOT}/${MIGRATIONS_DIR}/1_add_notes.sql`]: 'create table add_notes (id int);\n-- down\ndrop table add_notes;\n',
+    };
+    const { io: value, seen, written } = io(
+      files,
+      ['1_add_notes.sql'],
+      [ONE_APPLIED, rollbackResponse(20261029123456, 'rollback_add_notes')],
+      { SCRIBASE_ACCESS_TOKEN: 't' },
+    );
+    const result = await runMigrate({ action: 'rollback', count: 1, dryRun: false, json: false }, value);
+    if (result.action !== 'rollback') throw new Error('unreachable');
+
+    assert.equal(seen.length, 2);
+    assert.equal(seen[0]?.url, 'https://api.example.test/v1/organizations/tmp-1/projects/shop/environments/production/migrations');
+    assert.equal(seen[1]?.url, seen[0]?.url);
+    assert.equal(seen[1]?.auth, 'Bearer t');
+
+    assert.equal(written.length, 1, 'the rollback file is written to disk, same as every other migration file');
+    assert.equal(written[0]?.path, `${ROOT}/${MIGRATIONS_DIR}/20261029123456_rollback_add_notes.sql`);
+    assert.match(written[0]?.contents ?? '', /drop table add_notes;/);
+
+    const sent = seen[1]?.body.migrations as { version: string; name: string; up: string }[];
+    assert.equal(sent.length, 2, 'the original file plus the new rollback file, same shape as a normal push');
+    assert.equal(sent[0]?.version, '1');
+    assert.equal(sent[1]?.version, '20261029123456');
+    assert.equal(sent[1]?.name, 'rollback_add_notes');
+    assert.match(sent[1]?.up ?? '', /drop table add_notes;/);
+    assert.equal(seen[1]?.body.apply, true);
+
+    assert.deepEqual(result.targets, [{ version: 1, name: 'add_notes' }]);
+    assert.equal(result.blocked, false);
+    assert.match(formatMigrate(result), /Rolled back 1 migration\(s\): 1_add_notes\./);
+  });
+
+  it('rolls back the last 2 applied migrations in reverse order (most recent first)', async () => {
+    const files = {
+      [`${ROOT}/.scribase/project.json`]: STATE,
+      [`${ROOT}/${MIGRATIONS_DIR}/1_add_notes.sql`]: 'create table add_notes (id int);\n-- down\ndrop table add_notes;\n',
+      [`${ROOT}/${MIGRATIONS_DIR}/2_add_tags.sql`]: 'create table add_tags (id int);\n-- down\ndrop table add_tags;\n',
+    };
+    const { io: value, seen, written } = io(
+      files,
+      ['1_add_notes.sql', '2_add_tags.sql'],
+      [TWO_APPLIED, { status: 200, body: { plan: { steps: [] }, lintFindings: [], applied: [20261029123456, 20261029123457] } }],
+      { SCRIBASE_ACCESS_TOKEN: 't' },
+    );
+    const result = await runMigrate({ action: 'rollback', count: 2, dryRun: false, json: false }, value);
+    if (result.action !== 'rollback') throw new Error('unreachable');
+
+    assert.deepEqual(result.targets, [
+      { version: 2, name: 'add_tags' },
+      { version: 1, name: 'add_notes' },
+    ]);
+    assert.equal(written.length, 2);
+    // version 2 (the most recently applied) is reverted first: its rollback file sorts first.
+    assert.equal(written[0]?.path, `${ROOT}/${MIGRATIONS_DIR}/20261029123456_rollback_add_tags.sql`);
+    assert.equal(written[1]?.path, `${ROOT}/${MIGRATIONS_DIR}/20261029123457_rollback_add_notes.sql`);
+    const sent = seen[1]?.body.migrations as { version: string; name: string }[];
+    assert.deepEqual(
+      sent.map((migration) => migration.name),
+      ['add_notes', 'add_tags', 'rollback_add_tags', 'rollback_add_notes'],
+    );
+  });
+
+  it('sends apply:false and writes nothing with --dry-run, but still previews a real plan', async () => {
+    const files = {
+      [`${ROOT}/.scribase/project.json`]: STATE,
+      [`${ROOT}/${MIGRATIONS_DIR}/1_add_notes.sql`]: 'create table add_notes (id int);\n-- down\ndrop table add_notes;\n',
+    };
+    const { io: value, seen, written } = io(
+      files,
+      ['1_add_notes.sql'],
+      [ONE_APPLIED, { status: 200, body: { plan: { steps: [{ version: 20261029123456, name: 'rollback_add_notes', direction: 'up', checksum: 'x' }] }, lintFindings: [], applied: [] } }],
+      { SCRIBASE_ACCESS_TOKEN: 't' },
+    );
+    const result = await runMigrate({ action: 'rollback', count: 1, dryRun: true, json: false }, value);
+    if (result.action !== 'rollback') throw new Error('unreachable');
+    assert.equal(written.length, 0, 'a dry run never writes the rollback file to disk');
+    assert.equal(seen[1]?.body.apply, false);
+    const sent = seen[1]?.body.migrations as { name: string }[];
+    assert.ok(sent.some((migration) => migration.name === 'rollback_add_notes'), 'the synthetic entry is still sent in-memory for a real preview');
+    assert.match(formatMigrate(result), /Would roll back 1 migration\(s\)/);
+  });
+
+  it('refuses clearly when the target migration has no down SQL, before writing or sending anything', async () => {
+    const files = {
+      [`${ROOT}/.scribase/project.json`]: STATE,
+      [`${ROOT}/${MIGRATIONS_DIR}/1_add_notes.sql`]: 'create table add_notes (id int);',
+    };
+    const { io: value, seen, written } = io(files, ['1_add_notes.sql'], [ONE_APPLIED], { SCRIBASE_ACCESS_TOKEN: 't' });
+    await assert.rejects(
+      runMigrate({ action: 'rollback', count: 1, dryRun: false, json: false }, value),
+      (error: unknown) => error instanceof InitError && error.code === 'irreversible_migration' && /no down SQL/.test(error.message),
+    );
+    assert.equal(seen.length, 1, 'only the ledger GET happened; the push never fires');
+    assert.equal(written.length, 0);
+  });
+
+  it('refuses clearly when no local file exists for the applied version', async () => {
+    const files = { [`${ROOT}/.scribase/project.json`]: STATE };
+    const { io: value } = io(files, [], [ONE_APPLIED], { SCRIBASE_ACCESS_TOKEN: 't' });
+    await assert.rejects(
+      runMigrate({ action: 'rollback', count: 1, dryRun: false, json: false }, value),
+      (error: unknown) => error instanceof InitError && error.code === 'rollback_missing_file' && /version 1/.test(error.message),
+    );
+  });
+
+  it('refuses when asked to roll back more than are applied, and when nothing is applied yet', async () => {
+    const files = { [`${ROOT}/.scribase/project.json`]: STATE };
+    const tooMany = io(files, [], [ONE_APPLIED], { SCRIBASE_ACCESS_TOKEN: 't' });
+    await assert.rejects(
+      runMigrate({ action: 'rollback', count: 2, dryRun: false, json: false }, tooMany.io),
+      (error: unknown) => error instanceof InitError && error.code === 'invalid_argument' && /only 1 migration/.test(error.message),
+    );
+    const none = io(files, [], [{ status: 200, body: { migrations: [] } }], { SCRIBASE_ACCESS_TOKEN: 't' });
+    await assert.rejects(
+      runMigrate({ action: 'rollback', count: 1, dryRun: false, json: false }, none.io),
+      (error: unknown) => error instanceof InitError && error.code === 'nothing_applied',
+    );
+  });
+
+  it('marks the rollback blocked when a BLOCK finding stops it, same as a normal push', async () => {
+    const files = {
+      [`${ROOT}/.scribase/project.json`]: STATE,
+      [`${ROOT}/${MIGRATIONS_DIR}/1_add_notes.sql`]: 'create table add_notes (id int);\n-- down\ncreate table leftover (id int);\n',
+    };
+    const blocked = {
+      status: 200,
+      body: {
+        plan: { steps: [{ version: 20261029123456, name: 'rollback_add_notes', direction: 'up', checksum: 'x' }] },
+        lintFindings: [{ rule: 'missing_rls', severity: 'BLOCK', subject: 'public.leftover', line: 1, message: 'has neither RLS enabled nor any policy' }],
+        applied: [],
+      },
+    };
+    const { io: value } = io(files, ['1_add_notes.sql'], [ONE_APPLIED, blocked], { SCRIBASE_ACCESS_TOKEN: 't' });
+    const result = await runMigrate({ action: 'rollback', count: 1, dryRun: false, json: false }, value);
+    if (result.action !== 'rollback') throw new Error('unreachable');
+    assert.equal(result.blocked, true);
+    assert.match(formatMigrate(result), /Rollback blocked, nothing reverted/);
+  });
+
+  it('requires a token for the ledger GET, same as a normal push', async () => {
+    const files = { [`${ROOT}/.scribase/project.json`]: STATE };
+    const { io: value } = io(files, [], [ONE_APPLIED]);
+    await assert.rejects(
+      runMigrate({ action: 'rollback', count: 1, dryRun: false, json: false }, value),
+      (error: unknown) => error instanceof InitError && error.code === 'not_signed_in',
+    );
   });
 });
