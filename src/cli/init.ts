@@ -117,6 +117,52 @@ export async function makeFirstRequest(io: InitIo, projectUrl: string, anonKey: 
   }
   return failed;
 }
+export interface DatabaseConnection {
+  /** `"supavisor"` (pooled, public) | `"neon"` (pooled via Neon) | `"off"` (no pooler on this deployment). */
+  pooler: string;
+  /** The environment's own Postgres URL — works with psql wherever this deployment's database network reaches. */
+  direct: string;
+  /** Pooled, transaction-mode URL for short-lived clients; `null` when no pooler is on. */
+  transaction: string | null;
+  /** Pooled, session-mode URL for tools needing session state (prepared statements, migrations); `null` when no pooler is on. */
+  session: string | null;
+  /** Set when pooling is off or the environment runs on Neon: explains which URL actually reaches this database from outside. */
+  note: string | null;
+}
+
+/**
+ * The environment's connection strings — the exact same route and shape a
+ * claimed project's console reads (`GET .../pooler`, SN1.3): a temporary
+ * project gets no special-cased, lesser answer. Never throws: this is a
+ * courtesy on top of an already-provisioned project, so a lookup failure (the
+ * pooler down, the route not yet reachable) is reported as `null`, not a
+ * failed `init`.
+ */
+export async function fetchDatabaseConnection(
+  api: Pick<Api, 'call'>,
+  organizationId: string,
+  projectId: string,
+  environmentId: string,
+): Promise<DatabaseConnection | null> {
+  try {
+    const response = await api.call<DatabaseConnection>(
+      'GET',
+      `/v1/organizations/${encodeURIComponent(organizationId)}/projects/${encodeURIComponent(projectId)}/environments/${encodeURIComponent(environmentId)}/pooler`,
+    );
+    return response.status === 200 ? response.body : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The next-steps line for {@link DatabaseConnection}, or nothing when the lookup failed. */
+export function connectionNextStep(connection: DatabaseConnection | null): string | null {
+  if (!connection) return null;
+  const psqlUrl = connection.session ?? connection.direct;
+  const reach = connection.note ? ` (${connection.note})` : ' (pooled, public)';
+  return `connect psql or an ORM directly: ${psqlUrl}${reach}`;
+}
+
 /** How long `--watch` waits for the first request by default (seconds). */
 const DEFAULT_WATCH_SECONDS = 600;
 
@@ -219,6 +265,8 @@ export interface InitResult {
   first_request_at?: number | null;
   /** What happened with the linked Vercel project (never fails init). */
   vercel: { status: VercelStatus | 'disabled'; targets: VercelTarget[]; project_id?: string; error?: string };
+  /** The environment's Postgres connection strings, or `null` when the lookup failed (never fails init). */
+  database_connection: DatabaseConnection | null;
   next_steps: string[];
 }
 
@@ -838,6 +886,18 @@ export async function runInit(initial: InitOptions, io: InitIo): Promise<InitRes
 
   const vercel = options.vercel ? await pushToVercel(io, provisioned, provisioned.keys.api_url) : { status: 'disabled' as const, targets: [] };
 
+  // The same connection-string route a claimed project's console reads
+  // (SN1.3): a temporary project is never special-cased out of it. The token
+  // this resolves to is the one already proven to work against this project
+  // (the agent token for a temporary one, else the signed-in token).
+  const connectionToken = provisioned.agentToken ?? (saved.temporary ? (readEnvValue(envContents, 'SCRIBASE_ACCESS_TOKEN') ?? token) : token);
+  const databaseConnection = await fetchDatabaseConnection(
+    new Api(io, apiUrl, connectionToken),
+    provisioned.organization_id,
+    provisioned.project_id,
+    provisioned.environment_id,
+  );
+
   let clientFile: string | null = null;
   if (!native && !exists(conventions.clientFile)) {
     io.writeFile(join(io.cwd, conventions.clientFile), clientSource(conventions));
@@ -877,6 +937,8 @@ export async function runInit(initial: InitOptions, io: InitIo): Promise<InitRes
     `create a table of your own: npx scribase sql "${FIRST_TABLE_SQL}"`,
     'more tables: `npx scribase sql "<SQL>"`, or tracked migrations with `npx scribase migrate new <name>` then `npx scribase migrate`, or the MCP server',
   ];
+  const connectionStep = connectionNextStep(databaseConnection);
+  if (connectionStep) nextSteps.push(connectionStep);
   if (native) {
     nextSteps.splice(1, 1, ...nativeNextSteps(native, provisioned));
   }
@@ -916,6 +978,7 @@ export async function runInit(initial: InitOptions, io: InitIo): Promise<InitRes
     first_request: firstRequest,
     ...(firstRequestAt !== undefined ? { first_request_at: firstRequestAt } : {}),
     vercel,
+    database_connection: databaseConnection,
     next_steps: nextSteps,
   };
 }

@@ -9,7 +9,8 @@ import { mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { claimUrlWithRef, parseInitArgs, runInit } from '../src/cli/init.js';
+import { claimUrlWithRef, connectionNextStep, parseInitArgs, runInit } from '../src/cli/init.js';
+import type { DatabaseConnection } from '../src/cli/init.js';
 import type { InitIo } from '../src/cli/init.js';
 import { envEntries, formatDoctor, jwtRole, leakedSecretVars, runDoctor } from '../src/cli/doctor.js';
 import type { DoctorIo } from '../src/cli/doctor.js';
@@ -116,6 +117,94 @@ describe('init: temporary-first front door', () => {
     assert.throws(() => parseInitArgs(['--temp', '--account']));
     assert.equal(parseInitArgs(['--login']).account, true);
     assert.throws(() => parseInitArgs(['--watch-seconds', '0']));
+  });
+
+  it('a temporary project reads its connection strings from the same route a claimed one uses — no special case', async () => {
+    const { io, paths } = temporaryIo({
+      fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+        const path = new URL(String(url)).pathname;
+        paths.push(`${init?.method ?? 'GET'} ${path}`);
+        const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+        if (path === '/v1/temporary-projects/challenge') return json(200, { challenge: 'c', bits: 0 });
+        if (path === '/v1/temporary-projects') {
+          return json(201, {
+            id: TMP_ID,
+            organization_id: 'tmp-0123456789abcdef01234567',
+            project_id: 'shop',
+            environment_id: 'production',
+            agent_token: 'scb_agt_secret',
+            claim_url: `https://console.scribase.com/claim/${TMP_ID}#scb_claim_x`,
+            expires_at: 1_900_000_000,
+          });
+        }
+        if (path === `/v1/temporary-projects/${TMP_ID}`) return json(200, { status: 'ready', keys: KEYS });
+        if (path.endsWith('/pooler')) {
+          return json(200, {
+            pooler: 'off',
+            direct: 'postgresql://app:secret@pg-cow:25432/postgres',
+            transaction: null,
+            session: null,
+            note: 'Pooling is not on for this deployment yet; use the direct URL.',
+          });
+        }
+        return json(404, {});
+      }) as typeof fetch,
+    });
+    const result = await runInit(parseInitArgs(['--json']), io);
+    assert.ok(paths.some((path) => path.endsWith('/pooler')), 'a temporary project calls the same /pooler route a claimed one does');
+    assert.deepEqual(result.database_connection, {
+      pooler: 'off',
+      direct: 'postgresql://app:secret@pg-cow:25432/postgres',
+      transaction: null,
+      session: null,
+      note: 'Pooling is not on for this deployment yet; use the direct URL.',
+    });
+    assert.ok(
+      result.next_steps.some((step) => step.includes('postgresql://app:secret@pg-cow:25432/postgres') && step.includes('Pooling is not on')),
+      JSON.stringify(result.next_steps),
+    );
+  });
+
+  it('never fails init when the connection lookup is unavailable', async () => {
+    // temporaryIo's default fetch 404s any path it does not recognise,
+    // /pooler included — this proves that is a courtesy, not a requirement.
+    const { io } = temporaryIo();
+    const result = await runInit(parseInitArgs(['--json']), io);
+    assert.equal(result.ok, true);
+    assert.equal(result.database_connection, null);
+    assert.ok(!result.next_steps.some((step) => step.startsWith('connect psql')));
+  });
+});
+
+describe('connectionNextStep', () => {
+  it('is nothing when the lookup failed', () => {
+    assert.equal(connectionNextStep(null), null);
+  });
+
+  it('names the direct URL and the reason when pooling is off', () => {
+    const connection: DatabaseConnection = {
+      pooler: 'off',
+      direct: 'postgresql://app:secret@pg-cow:25432/postgres',
+      transaction: null,
+      session: null,
+      note: 'Pooling is not on for this deployment yet; use the direct URL.',
+    };
+    const step = connectionNextStep(connection);
+    assert.ok(step?.includes(connection.direct));
+    assert.ok(step?.includes(connection.note as string));
+  });
+
+  it('prefers the pooled session URL and names it public when the pooler is on', () => {
+    const connection: DatabaseConnection = {
+      pooler: 'supavisor',
+      direct: 'postgresql://app:secret@pg-cow:25432/postgres',
+      transaction: 'postgresql://app.tenant:secret@pooler.scribase.com:6543/postgres',
+      session: 'postgresql://app.tenant:secret@pooler.scribase.com:5432/postgres',
+      note: null,
+    };
+    const step = connectionNextStep(connection);
+    assert.ok(step?.includes(connection.session as string));
+    assert.ok(step?.includes('pooled, public'));
   });
 });
 
