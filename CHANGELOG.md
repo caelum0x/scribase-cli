@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.14 (2026-12-03)
+
+`npx scribase migrate --dry-run` no longer hard-requires a connected project —
+the last of the 4 real CLI friction points HomePlan (our own flagship real
+customer, dogfooding this CLI) reported, previously left open
+(`done/big-projects/homeplan/OWNERS.md` line 85: "`migrate --dry-run` needs a
+connected project (no offline lint)"). In a folder with no `.scribase/
+project.json` yet, `--dry-run` now runs a local-only, offline scan for
+`missing_rls` (a `public`-schema table with no RLS enabled and no policy —
+the real engine's own comments call this "the single most common Supabase
+data leak") instead of throwing `this folder is not connected to a Scribase
+project`. This is a lightweight statement scanner, not the real `pg_query`
+parser `crates/migrate` uses once a project exists — it can miss cases a
+real parser would catch, and every finding and the CLI's own output says so
+plainly, pointing back to `npx scribase init` + the real connected check
+before applying anything. `migrate` (no `--dry-run`) and `migrate rollback`
+are unchanged and still require a connected project, since those can
+actually write.
+
 ## 0.3.13 (2026-12-03)
 
 Two real friction points HomePlan (our own flagship real customer,

@@ -121,6 +121,16 @@ npx scribase migrate --dir data-platform/migrations --dry-run
 SCRIBASE_MIGRATIONS_DIR=db/migrations npx scribase migrate
 ```
 
+No project connected yet (no `npx scribase init` has run in this folder)?
+`migrate --dry-run` no longer requires one: it runs a local-only, offline scan
+for `missing_rls` instead of the real connected check, so you can lint
+migrations before provisioning anything. It has no real SQL parser behind
+it — just a statement splitter and a few anchored patterns — so it can miss
+cases the real engine would catch; every finding it reports says so, and the
+output tells you to run `npx scribase init` then `migrate --dry-run` again
+for the real, authoritative check before applying. `migrate` (no `--dry-run`)
+and `migrate rollback` are unchanged and still require a connected project.
+
 Re-running `migrate` is always safe: already-applied files are skipped, and a
 changed already-applied file aborts the whole run (checksum drift) rather
 than silently diverging. A `public`-schema table with no row-level security

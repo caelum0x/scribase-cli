@@ -48,6 +48,7 @@ import { readEnvValue } from './envfile.js';
 import { InitError, STATE_FILE } from './init.js';
 import type { MigrationInput, MigrationLintFinding, RunMigrationsResult } from '../types.gen.js';
 import { authenticatedApiUrl } from './apiOrigin.js';
+import { lintMissingRlsOffline, offlinePlan } from './offlineLint.js';
 
 const DEFAULT_API_URL = 'https://api.scribase.com';
 /** Env files init may have written, most specific first. */
@@ -98,6 +99,10 @@ export type MigrateResult =
       blocked: boolean;
       /** The migrations directory this run actually used (default, `--dir`, or `SCRIBASE_MIGRATIONS_DIR`). */
       dir: string;
+      /** True only for a `--dry-run` in a folder with no connected project yet: `lintFindings`
+       * came from a local-only scan (see `offlineLint.ts`), not the real server-side engine.
+       * Omitted (never `false`) once a project is connected. */
+      offline?: true;
     }
   | {
       ok: true;
@@ -265,6 +270,20 @@ function readProject(io: MigrateIo): ProjectState {
   return state as ProjectState;
 }
 
+/** Non-throwing check for whether {@link readProject} would succeed, so `migrate --dry-run` can
+ * fall back to an offline scan (`offlineLint.ts`) instead of the `not_initialized` error
+ * `readProject` throws for every other action. */
+function hasProjectState(io: MigrateIo): boolean {
+  const text = io.readFile(join(io.cwd, STATE_FILE));
+  if (!text) return false;
+  try {
+    const state = JSON.parse(text) as Partial<ProjectState>;
+    return Boolean(state.organization_id && state.project_id && state.environment_id);
+  } catch {
+    return false;
+  }
+}
+
 function failure(status: number, body: unknown, hint = ''): InitError {
   const value = (body ?? {}) as { code?: unknown; detail?: unknown };
   const code = typeof value.code === 'string' ? value.code : 'request_failed';
@@ -360,12 +379,28 @@ async function sendMigrations(migrations: MigrationInput[], apply: boolean, proj
   return { plan, lintFindings, applied };
 }
 
-/** `run`: sends every local migration file to this folder's project; the server plans, lints and (unless `--dry-run`) applies. */
+/** `run`: sends every local migration file to this folder's project; the server plans, lints and (unless `--dry-run`) applies.
+ * `--dry-run` with no connected project runs a local-only scan instead of throwing `not_initialized`
+ * (see `offlineLint.ts`); every other case is unchanged. */
 async function runRun(options: MigrateOptions, io: MigrateIo): Promise<MigrateResult> {
   const dir = resolveDir(options, io);
   const migrations = readLocalMigrations(io, dir);
   if (migrations.length === 0) {
     return { ok: true, action: 'run', dryRun: options.dryRun, files: 0, plan: { steps: [] }, lintFindings: [], applied: [], blocked: false, dir };
+  }
+  if (options.dryRun && !hasProjectState(io)) {
+    return {
+      ok: true,
+      action: 'run',
+      dryRun: true,
+      files: migrations.length,
+      plan: offlinePlan(migrations),
+      lintFindings: lintMissingRlsOffline(migrations),
+      applied: [],
+      blocked: false,
+      dir,
+      offline: true,
+    };
   }
   const project = readProject(io);
   const { plan, lintFindings, applied } = await sendMigrations(migrations, !options.dryRun, project, io);
@@ -543,6 +578,9 @@ export function formatMigrate(result: MigrateResult): string {
     return [`No migration files in ${result.dir}/. Run \`npx scribase migrate new <name>\` to create one.`, ''].join('\n');
   }
   const lines: string[] = [];
+  if (result.offline) {
+    lines.push('No connected project in this folder (run `npx scribase init` first) — running an offline, local-only check instead.');
+  }
   const direction = result.dryRun ? 'would run' : 'ran';
   const pending = result.plan.steps.filter((step) => step.direction === 'up');
   if (pending.length === 0) {
@@ -563,6 +601,12 @@ export function formatMigrate(result: MigrateResult): string {
     lines.push('Dry run: nothing applied. Run the same command without --dry-run to apply it.');
   } else if (pending.length > 0 && !result.blocked) {
     lines.push('The REST API reloads its schema right after; if a query still says the table is not found, retry in a few seconds.');
+  }
+  if (result.offline) {
+    lines.push(
+      'This offline check only scans for `missing_rls` locally (no real SQL parser, so it can miss some cases) — ' +
+        'run `npx scribase init` then `migrate --dry-run` again once connected for the real, authoritative check before applying.',
+    );
   }
   lines.push('');
   return lines.join('\n');

@@ -1,6 +1,6 @@
 {
   "name": "scribase",
-  "version": "0.3.13",
+  "version": "0.3.14",
   "description": "The CLI a coding agent uses to provision its own backend with zero human signup: npx scribase init --temp gives Postgres, auth, storage, realtime and a Resend-compatible email API with no account. Works with supabase-js. Also the typed client for the Scribase /v1 API.",
   "license": "Apache-2.0",
   "type": "module",
@@ -43,7 +43,7 @@
     "build": "tsc -p tsconfig.json",
     "generate": "tsx scripts/generate.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --import tsx/esm --test tests/client.test.ts tests/resources.test.ts tests/importers.test.ts tests/cli.test.ts tests/login.test.ts tests/vercel.test.ts tests/front-door.test.ts tests/sql.test.ts tests/migrate.test.ts tests/add.test.ts tests/ota.test.ts tests/connect.test.ts",
+    "test": "node --import tsx/esm --test tests/client.test.ts tests/resources.test.ts tests/importers.test.ts tests/cli.test.ts tests/login.test.ts tests/vercel.test.ts tests/front-door.test.ts tests/sql.test.ts tests/migrate.test.ts tests/offlineLint.test.ts tests/add.test.ts tests/ota.test.ts tests/connect.test.ts",
     "prepublishOnly": "npm run build"
   },
   "keywords": [

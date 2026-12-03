@@ -283,6 +283,46 @@ describe('scribase migrate (run)', () => {
     );
   });
 
+  it('runs an offline, local-only check for --dry-run with no connected project, instead of throwing not_initialized', async () => {
+    const files = { [`${ROOT}/${MIGRATIONS_DIR}/1_notes.sql`]: 'create table public.notes (id int);' };
+    const { io: value, seen } = io(files, ['1_notes.sql'], null);
+    const result = await runMigrate({ action: 'run', dryRun: true, json: false }, value);
+    if (result.action !== 'run') throw new Error('unreachable');
+    assert.equal(seen.length, 0, 'no network call for an offline dry run');
+    assert.equal(result.offline, true);
+    assert.equal(result.blocked, false, '--dry-run is never "blocked", offline or not');
+    assert.equal(result.lintFindings.length, 1);
+    assert.equal(result.lintFindings[0]?.rule, 'missing_rls');
+    assert.equal(result.lintFindings[0]?.subject, 'public.notes');
+    const text = formatMigrate(result);
+    assert.match(text, /No connected project.*offline/);
+    assert.match(text, /\[BLOCK\] missing_rls.*offline check.*notes/);
+    assert.match(text, /real, authoritative check/);
+  });
+
+  it('offline dry run finds no missing_rls when the same file enables RLS and attaches a policy', async () => {
+    const sql = [
+      'create table public.notes (id int);',
+      'alter table public.notes enable row level security;',
+      'create policy "notes read" on public.notes for select using (true);',
+    ].join('\n');
+    const files = { [`${ROOT}/${MIGRATIONS_DIR}/1_notes.sql`]: sql };
+    const { io: value } = io(files, ['1_notes.sql'], null);
+    const result = await runMigrate({ action: 'run', dryRun: true, json: false }, value);
+    if (result.action !== 'run') throw new Error('unreachable');
+    assert.equal(result.offline, true);
+    assert.deepEqual(result.lintFindings, []);
+    assert.match(formatMigrate(result), /Up to date|pending/);
+  });
+
+  it('offline dry run still throws not_initialized for a real (non-dry-run) run with no connected project', async () => {
+    const files = { [`${ROOT}/${MIGRATIONS_DIR}/1_notes.sql`]: 'create table public.notes (id int);' };
+    await assert.rejects(
+      runMigrate({ action: 'run', dryRun: false, json: false }, io(files, ['1_notes.sql'], null).io),
+      (error: unknown) => error instanceof InitError && error.code === 'not_initialized',
+    );
+  });
+
   it('ignores files that do not match <version>_<name>.sql', async () => {
     const files = { [`${ROOT}/.scribase/project.json`]: STATE, [`${ROOT}/${MIGRATIONS_DIR}/1_x.sql`]: 'select 1;' };
     const { io: value, seen } = io(files, ['1_x.sql', 'README.md', 'notes.sql', '.gitignore'], { status: 200, body: COMMITTED }, { SCRIBASE_ACCESS_TOKEN: 't' });
