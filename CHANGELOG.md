@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.15 (2026-12-04)
+
+`npx scribase init` now does for Expo/EAS what it already did for Vercel:
+when the folder is an Expo app with an EAS project id (`app.json`'s
+`expo.extra.eas.projectId`, or `EAS_PROJECT_ID`), it also writes the
+project's public URL and anon key into that EAS project's `development`,
+`preview` and `production` environment variables — the Scribase equivalent
+of Supabase's own `eas integrations:supabase:connect` one-command Expo
+integration (`plans/LEADER-SCRIBASE.md` SCR-GEO item 1). Runs through the
+signed-in `eas` CLI or an `EXPO_TOKEN` (the officially supported
+non-interactive auth EAS's own CI docs describe), the same "spawn the
+vendor's CLI, never reimplement their API" approach `vercel.ts` already
+uses. Reports `eas: { status, targets }` with the same four statuses
+(`updated`, `not_linked`, `no_credentials`, `failed`) and never fails
+init; `--no-eas` turns it off. Only the two client-safe values are ever
+written (`EXPO_PUBLIC_*`) — there is no service-role-equivalent secret for
+a pure client bundle. Live-verified against the real `eas-cli` and the
+real EAS GraphQL API (authenticated, correct argument shape confirmed by
+the API's own "project does not exist" response for a placeholder id,
+never an argument-parsing error) end to end through a real
+`npx scribase init --temp` run.
+
 ## 0.3.14 (2026-12-03)
 
 `npx scribase migrate --dry-run` no longer hard-requires a connected project —

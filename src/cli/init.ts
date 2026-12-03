@@ -27,6 +27,8 @@ import { ensureDirIgnored, ensureIgnored, mergeEnv, readEnvValue } from './envfi
 import { solveChallenge } from './pow.js';
 import { syncVercel } from './vercel.js';
 import type { SpawnOutcome, VercelStatus, VercelTarget } from './vercel.js';
+import { syncEas } from './eas.js';
+import type { EasStatus, EasTarget } from './eas.js';
 
 export const DEFAULT_API_URL = 'https://api.scribase.com';
 const STATE_DIR = '.scribase';
@@ -182,6 +184,8 @@ export interface InitOptions {
   noWait: boolean;
   /** Push the keys into the linked Vercel project (default: on; `--no-vercel`). */
   vercel: boolean;
+  /** Push the client-safe keys into the linked EAS project's env vars, Expo only (default: on; `--no-eas`). */
+  eas: boolean;
   /** Not signed in: approve an account in the browser instead of a temporary project. */
   account: boolean;
   /** Wait for the app's first request after init (`--watch`). */
@@ -265,6 +269,8 @@ export interface InitResult {
   first_request_at?: number | null;
   /** What happened with the linked Vercel project (never fails init). */
   vercel: { status: VercelStatus | 'disabled'; targets: VercelTarget[]; project_id?: string; error?: string };
+  /** What happened with the linked EAS project (never fails init; `disabled` for any non-Expo framework too). */
+  eas: { status: EasStatus | 'disabled'; targets: EasTarget[]; project_id?: string; error?: string };
   /** The environment's Postgres connection strings, or `null` when the lookup failed (never fails init). */
   database_connection: DatabaseConnection | null;
   next_steps: string[];
@@ -310,6 +316,7 @@ export function parseInitArgs(argv: string[]): InitOptions {
     waitSeconds: 300,
     noWait: false,
     vercel: true,
+    eas: true,
     account: false,
     watch: false,
     watchSeconds: DEFAULT_WATCH_SECONDS,
@@ -355,6 +362,7 @@ export function parseInitArgs(argv: string[]): InitOptions {
     else if (flag === '--no-install') options.install = false;
     else if (flag === '--no-wait') options.noWait = true;
     else if (flag === '--no-vercel') options.vercel = false;
+    else if (flag === '--no-eas') options.eas = false;
     else if (flag === '--account' || flag === '--login') options.account = true;
     else if (flag === '--watch') options.watch = true;
     else if (flag !== undefined && flag in valueFlags) {
@@ -734,6 +742,17 @@ async function pushToVercel(io: InitIo, provisioned: Provisioned, projectUrl: st
   };
 }
 
+/** Pushes the client-safe keys into the linked EAS project; never throws. Expo-only — callers must check the framework first. */
+async function pushToEas(io: InitIo, provisioned: Provisioned, projectUrl: string): Promise<InitResult['eas']> {
+  const result = await syncEas(io, { apiUrl: projectUrl, anonKey: provisioned.keys.anon_key });
+  return {
+    status: result.status,
+    targets: result.targets,
+    ...(result.project_id ? { project_id: result.project_id } : {}),
+    ...(result.error ? { error: result.error } : {}),
+  };
+}
+
 /** Runs `scribase init`. Throws {@link InitError} with a code and a next step. */
 export async function runInit(initial: InitOptions, io: InitIo): Promise<InitResult> {
   let options = initial;
@@ -885,6 +904,8 @@ export async function runInit(initial: InitOptions, io: InitIo): Promise<InitRes
   }
 
   const vercel = options.vercel ? await pushToVercel(io, provisioned, provisioned.keys.api_url) : { status: 'disabled' as const, targets: [] };
+  const eas =
+    options.eas && framework === 'expo' ? await pushToEas(io, provisioned, provisioned.keys.api_url) : { status: 'disabled' as const, targets: [] };
 
   // The same connection-string route a claimed project's console reads
   // (SN1.3): a temporary project is never special-cased out of it. The token
@@ -978,6 +999,7 @@ export async function runInit(initial: InitOptions, io: InitIo): Promise<InitRes
     first_request: firstRequest,
     ...(firstRequestAt !== undefined ? { first_request_at: firstRequestAt } : {}),
     vercel,
+    eas,
     database_connection: databaseConnection,
     next_steps: nextSteps,
   };

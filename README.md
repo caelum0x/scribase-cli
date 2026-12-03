@@ -98,6 +98,14 @@ development, preview and production, using `VERCEL_TOKEN` or the signed-in
 `not_linked`, `no_credentials`, `failed`). It never fails init; `--no-vercel`
 turns it off.
 
+For an Expo app with an EAS project id (`app.json`'s `expo.extra.eas.projectId`,
+or `EAS_PROJECT_ID`), init does the same for EAS: the public URL and anon key
+get written to that EAS project's `development`, `preview` and `production`
+environment variables with the signed-in `eas` CLI or `EXPO_TOKEN`, the one-command
+step Supabase's own `eas integrations:supabase:connect` does for Supabase. It reports
+`eas: { status, targets }` with the same four statuses, never fails init, and
+`--no-eas` turns it off.
+
 ## `npx scribase migrate`
 
 Tracked, repeatable SQL migrations in `supabase/migrations/*.sql` by default:

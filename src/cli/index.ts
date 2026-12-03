@@ -27,6 +27,7 @@ import { formatUndo, parseUndoArgs, runUndo } from './undo.js';
 import type { InitIo } from './init.js';
 import type { SpawnOutcome } from './vercel.js';
 import { vercelLine } from './vercel.js';
+import { easLine } from './eas.js';
 import { DEFAULT_SCOPE, LoginError, parseLoginArgs, publicResult, runLogin } from './login.js';
 import type { LoginIo, LoginOptions } from './login.js';
 
@@ -122,6 +123,10 @@ Options:
                     folder is linked with \`vercel link\`, the URL and keys are set for
                     development, preview and production with VERCEL_TOKEN or the
                     signed-in vercel CLI)
+  --no-eas          do not touch the linked EAS project (by default, for an Expo app
+                    with an EAS project id in app.json, the public URL and anon key
+                    are set for development, preview and production with the
+                    signed-in eas CLI or EXPO_TOKEN)
   --wait <seconds>  how long to wait for the database (default: 300)
 `;
 
@@ -539,6 +544,7 @@ async function main(rawArgv: string[]): Promise<number> {
           `  env file    ${result.env_file} (${result.env_vars.join(', ')})`,
           result.client_file ? `  client      ${result.client_file}` : '  client      (kept your existing file)',
           ...(result.vercel.status === 'disabled' ? [] : [`  vercel      ${vercelLine(result.vercel)}`]),
+          ...(result.eas.status === 'disabled' ? [] : [`  eas         ${easLine(result.eas)}`]),
           ...(result.claim_url
             ? [
                 `  temporary   deleted ${result.deleted_at_utc ?? new Date((result.expires_at ?? 0) * 1000).toISOString()} unless you keep it`,
