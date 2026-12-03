@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.13 (2026-12-03)
+
+Two real friction points HomePlan (our own flagship real customer,
+dogfooding this CLI) reported to the Scribase team, fixed:
+
+- `npx scribase --version` (also `-v` / `version`) now prints the installed
+  package version and exits 0, instead of falling through to the generic
+  "the npm package has `init`, `add`, ... and `login`" unknown-command
+  error. Reads its own `package.json`, never the caller's.
+- `npx scribase migrate`/`migrate new`/`migrate rollback` no longer hard-code
+  `supabase/migrations/`: a new `--dir <path>` flag (or the
+  `SCRIBASE_MIGRATIONS_DIR` env var, for a whole shell/CI job without a flag
+  on every call; `--dir` wins if both are set) points any of them at a
+  different folder — needed by any project, like HomePlan's, that already
+  tracks its schema somewhere else (`data-platform/migrations/`, in their
+  case). The default is unchanged for everyone who does not pass either.
+
 ## 0.3.11 (2026-11-30)
 
 - `npx scribase undo`: Scribase now takes a real `pg_dump` snapshot of the

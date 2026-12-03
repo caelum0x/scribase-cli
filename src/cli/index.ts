@@ -10,6 +10,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { addMain, nodeAddIo } from './add.js';
 import { BRANCH_HELP, formatBranch, parseBranchArgs, runBranch } from './branch.js';
@@ -33,9 +34,9 @@ const HELP = `Usage: npx scribase init [options]
        npx scribase add <capability> [--own] [--json] (see npx scribase add --help)
        npx scribase deploy [--json]     (the same as npx scribase add deploy)
        npx scribase sql "<SQL>" [--file <path>] [--confirm] [--json]
-       npx scribase migrate new <name>  (scaffold a migration file)
-       npx scribase migrate [--dry-run] [--json]  (plan, lint and apply pending ones)
-       npx scribase migrate rollback [n] [--dry-run] [--json]  (revert the last n applied, default 1)
+       npx scribase migrate new <name> [--dir <path>]  (scaffold a migration file)
+       npx scribase migrate [--dry-run] [--dir <path>] [--json]  (plan, lint and apply pending ones)
+       npx scribase migrate rollback [n] [--dry-run] [--dir <path>] [--json]  (revert the last n applied, default 1)
        npx scribase undo [--no-activate] [--json]  (restore the snapshot from right before the last apply)
        npx scribase env [list|get [<environment>]] [--json]   (this project's environments)
        npx scribase branch [list|create|url|reset|delete] ... (see npx scribase branch --help)
@@ -43,6 +44,7 @@ const HELP = `Usage: npx scribase init [options]
        npx scribase connect [tool...] [--dry-run] [--json] (see npx scribase connect --help)
        npx scribase doctor [--json]
        npx scribase login [--json] [--no-wait] [--scope <s>]... [--name <client>] [--api-url <url>] [--no-browser]
+       npx scribase --version           (print the installed version and exit)
 
 sql: runs SQL on the project this folder is connected to (after init), in one
 transaction; new tables are visible to the REST API at once. Statements that
@@ -55,7 +57,10 @@ the folder's token and the exported one differ, one line on stderr says which
 was used; SCRIBASE_TOKEN_SOURCE=shell|file|login forces one. Add --verbose to
 any command to always print the token's source (never the token).
 
-migrate: tracked, repeatable SQL migrations in ${MIGRATIONS_DIR}/*.sql.
+migrate: tracked, repeatable SQL migrations in ${MIGRATIONS_DIR}/*.sql by
+default — \`--dir <path>\` or the \`SCRIBASE_MIGRATIONS_DIR\` env var points
+every subcommand below at a different folder instead, for a repo that keeps
+its schema somewhere else already.
 \`migrate new <name>\` scaffolds a timestamped file; \`migrate\` sends every
 local file, oldest first, to this folder's project, which plans, lints (a
 public table with no RLS policy blocks the whole run) and applies whatever
@@ -119,6 +124,26 @@ Options:
                     signed-in vercel CLI)
   --wait <seconds>  how long to wait for the database (default: 300)
 `;
+
+/**
+ * The installed `scribase` package's own version, read from its `package.json`
+ * next to `dist/` (or next to `src/` when run from source with tsx) — never
+ * from `process.cwd()`, which is the caller's project, not this package.
+ * Real friction HomePlan hit dogfooding this CLI: `npx scribase --version`
+ * had no handler at all before this, so it fell through to the generic
+ * "the npm package has `init`, `add`, ..." unknown-command error instead of
+ * answering the one question every other CLI answers.
+ */
+function cliVersion(): string {
+  try {
+    const moduleDir = dirname(fileURLToPath(import.meta.url)); // .../dist/cli or .../src/cli
+    const packageJsonPath = `${dirname(dirname(moduleDir))}/package.json`; // package root either way
+    const parsed = JSON.parse(readFileSync(packageJsonPath, 'utf8')) as { version?: unknown };
+    return typeof parsed.version === 'string' ? parsed.version : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
 
 function openBrowser(url: string): void {
   const [command, args] =
@@ -376,10 +401,10 @@ async function migrate(argv: string[]): Promise<number> {
         mkdirSync(dirname(path), { recursive: true });
         writeFileSync(path, contents);
       },
-      listMigrationFiles: () => {
-        const dir = `${process.cwd()}/${MIGRATIONS_DIR}`;
-        if (!existsSync(dir)) return [];
-        return readdirSync(dir, { withFileTypes: true })
+      listMigrationFiles: (dir) => {
+        const full = `${process.cwd()}/${dir}`;
+        if (!existsSync(full)) return [];
+        return readdirSync(full, { withFileTypes: true })
           .filter((entry) => entry.isFile())
           .map((entry) => entry.name);
       },
@@ -431,6 +456,10 @@ async function main(rawArgv: string[]): Promise<number> {
   const [command, ...rest] = expandAlias(argv);
   if (!command || command === 'help' || command === '--help' || command === '-h') {
     process.stdout.write(HELP);
+    return 0;
+  }
+  if (command === '--version' || command === '-v' || command === 'version') {
+    process.stdout.write(`${cliVersion()}\n`);
     return 0;
   }
   if (command === 'login') {

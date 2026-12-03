@@ -49,6 +49,7 @@ npx scribase init --watch           # also wait for the app's first request
 npx scribase sql "create table notes (id bigint generated always as identity primary key, body text)"
                                     # run SQL on this folder's project, in one transaction
 npx scribase doctor                 # check env vars, keys and the connection; one fix per problem
+npx scribase --version              # print the installed version and exit (also -v / version)
 ```
 
 A new project comes with a small sample `todos` table (row level security on,
@@ -99,7 +100,7 @@ turns it off.
 
 ## `npx scribase migrate`
 
-Tracked, repeatable SQL migrations in `supabase/migrations/*.sql`:
+Tracked, repeatable SQL migrations in `supabase/migrations/*.sql` by default:
 
 ```bash
 npx scribase migrate new add_notes    # scaffold supabase/migrations/<version>_add_notes.sql
@@ -108,6 +109,16 @@ npx scribase migrate --dry-run        # plan and lint only; nothing runs
 npx scribase migrate rollback         # revert the most recently applied migration
 npx scribase migrate rollback 2       # revert the last 2 applied migrations
 npx scribase migrate rollback --dry-run   # preview a rollback; nothing written or applied
+```
+
+Already keep your schema somewhere other than `supabase/migrations/`? `--dir
+<path>` points any of the three commands above at that folder instead, and
+`SCRIBASE_MIGRATIONS_DIR=<path>` does the same for a whole shell session or CI
+job without a flag on every call (`--dir` wins if both are set):
+
+```bash
+npx scribase migrate --dir data-platform/migrations --dry-run
+SCRIBASE_MIGRATIONS_DIR=db/migrations npx scribase migrate
 ```
 
 Re-running `migrate` is always safe: already-applied files are skipped, and a

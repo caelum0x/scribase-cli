@@ -43,6 +43,7 @@ function io(
 ) {
   const seen: Seen[] = [];
   const written: Written[] = [];
+  const dirsSeen: string[] = [];
   const queue = answer === null ? [] : Array.isArray(answer) ? [...answer] : null;
   const value: MigrateIo = {
     cwd: ROOT,
@@ -65,11 +66,14 @@ function io(
       written.push({ path, contents });
       files[path] = contents;
     },
-    listMigrationFiles: () => migrationFiles,
+    listMigrationFiles: (dir) => {
+      dirsSeen.push(dir);
+      return migrationFiles;
+    },
     credentials: () => ({ apiUrl: 'https://api.example.test', ...stored }),
     now: () => now,
   };
-  return { io: value, seen, written };
+  return { io: value, seen, written, dirsSeen };
 }
 
 const COMMITTED = {
@@ -107,6 +111,32 @@ describe('scribase migrate arguments', () => {
     }
     assert.throws(() => parseMigrateArgs(['rollback', '1', 'extra']), (error: unknown) => error instanceof InitError && error.code === 'invalid_argument');
   });
+
+  it('parses `--dir <path>` on `new`, the default run, and `rollback`, in any position', () => {
+    assert.deepEqual(parseMigrateArgs(['new', 'add_notes', '--dir', 'db/migrations']), {
+      action: 'new',
+      name: 'add_notes',
+      dryRun: false,
+      json: false,
+      dir: 'db/migrations',
+    });
+    assert.deepEqual(parseMigrateArgs(['--dir', 'db/migrations', '--dry-run']), { action: 'run', dryRun: true, json: false, dir: 'db/migrations' });
+    assert.deepEqual(parseMigrateArgs(['rollback', '2', '--dir', 'db/migrations']), {
+      action: 'rollback',
+      count: 2,
+      dryRun: false,
+      json: false,
+      dir: 'db/migrations',
+    });
+    // Omitted entirely: a real difference from `dir: undefined`, since downstream code reads
+    // `options.dir ?? ...` and `exactOptionalPropertyTypes` forbids the explicit-undefined form.
+    assert.ok(!('dir' in parseMigrateArgs([])));
+  });
+
+  it('rejects `--dir` with no value or a value that looks like another flag', () => {
+    assert.throws(() => parseMigrateArgs(['--dir']), (error: unknown) => error instanceof InitError && error.code === 'invalid_argument' && /--dir needs a path/.test(error.message));
+    assert.throws(() => parseMigrateArgs(['--dir', '--json']), (error: unknown) => error instanceof InitError && error.code === 'invalid_argument');
+  });
 });
 
 describe('scribase migrate new', () => {
@@ -134,6 +164,28 @@ describe('scribase migrate new', () => {
     const result = await runMigrate({ action: 'new', name: '!!!', dryRun: false, json: false }, value);
     if (result.action !== 'new') throw new Error('unreachable');
     assert.equal(result.name, 'migration');
+  });
+
+  it('writes under `--dir` instead of the default `supabase/migrations/` when given (real friction HomePlan hit: its schema lives in a different folder already)', async () => {
+    const { io: value, written } = io({}, [], null);
+    const result = await runMigrate({ action: 'new', name: 'add_tenancy', dryRun: false, json: false, dir: 'data-platform/migrations' }, value);
+    if (result.action !== 'new') throw new Error('unreachable');
+    assert.equal(result.dir, 'data-platform/migrations');
+    assert.equal(result.path, `${ROOT}/data-platform/migrations/20261029123456_add_tenancy.sql`);
+    assert.equal(written[0]?.path, `${ROOT}/data-platform/migrations/20261029123456_add_tenancy.sql`);
+  });
+
+  it('falls back to `SCRIBASE_MIGRATIONS_DIR` when no `--dir` is given, and lets `--dir` override it', async () => {
+    const { io: value, written } = io({}, [], null, { SCRIBASE_MIGRATIONS_DIR: 'db/migrations' });
+    const result = await runMigrate({ action: 'new', name: 'x', dryRun: false, json: false }, value);
+    if (result.action !== 'new') throw new Error('unreachable');
+    assert.equal(result.dir, 'db/migrations');
+    assert.equal(written[0]?.path, `${ROOT}/db/migrations/20261029123456_x.sql`);
+
+    const overridden = io({}, [], null, { SCRIBASE_MIGRATIONS_DIR: 'db/migrations' });
+    const result2 = await runMigrate({ action: 'new', name: 'y', dryRun: false, json: false, dir: 'other/dir' }, overridden.io);
+    if (result2.action !== 'new') throw new Error('unreachable');
+    assert.equal(result2.dir, 'other/dir', '--dir wins over SCRIBASE_MIGRATIONS_DIR');
   });
 });
 
@@ -238,6 +290,21 @@ describe('scribase migrate (run)', () => {
     if (result.action !== 'run') throw new Error('unreachable');
     assert.equal(result.files, 1);
     assert.equal((seen[0]?.body.migrations as unknown[]).length, 1);
+  });
+
+  it('reads from `--dir` (not the default `supabase/migrations/`) and reports it in both the result and the "no files" message', async () => {
+    const files = { [`${ROOT}/.scribase/project.json`]: STATE, [`${ROOT}/data-platform/migrations/1_x.sql`]: 'select 1;' };
+    const { io: value, seen, dirsSeen } = io(files, ['1_x.sql'], { status: 200, body: COMMITTED }, { SCRIBASE_ACCESS_TOKEN: 't' });
+    const result = await runMigrate({ action: 'run', dryRun: false, json: false, dir: 'data-platform/migrations' }, value);
+    if (result.action !== 'run') throw new Error('unreachable');
+    assert.equal(result.dir, 'data-platform/migrations');
+    assert.equal(result.files, 1);
+    assert.deepEqual(dirsSeen, ['data-platform/migrations']);
+    assert.equal(seen.length, 1, 'still found and sent the one real file under the custom dir');
+
+    const empty = io({}, [], null);
+    const emptyResult = await runMigrate({ action: 'run', dryRun: false, json: false, dir: 'nowhere/at/all' }, empty.io);
+    assert.match(formatMigrate(emptyResult), /No migration files in nowhere\/at\/all\//);
   });
 });
 
@@ -406,6 +473,28 @@ describe('scribase migrate rollback', () => {
     await assert.rejects(
       runMigrate({ action: 'rollback', count: 1, dryRun: false, json: false }, value),
       (error: unknown) => error instanceof InitError && error.code === 'not_signed_in',
+    );
+  });
+
+  it('reads the target file from `--dir` and writes the rollback file there too, and the missing-file hint names the custom dir', async () => {
+    const files = {
+      [`${ROOT}/.scribase/project.json`]: STATE,
+      [`${ROOT}/data-platform/migrations/1_add_notes.sql`]: 'create table add_notes (id int);\n-- down\ndrop table add_notes;\n',
+    };
+    const { io: value, written } = io(
+      files,
+      ['1_add_notes.sql'],
+      [ONE_APPLIED, rollbackResponse(20261029123456, 'rollback_add_notes')],
+      { SCRIBASE_ACCESS_TOKEN: 't' },
+    );
+    const result = await runMigrate({ action: 'rollback', count: 1, dryRun: false, json: false, dir: 'data-platform/migrations' }, value);
+    if (result.action !== 'rollback') throw new Error('unreachable');
+    assert.equal(written[0]?.path, `${ROOT}/data-platform/migrations/20261029123456_rollback_add_notes.sql`);
+
+    const missing = io({ [`${ROOT}/.scribase/project.json`]: STATE }, [], [ONE_APPLIED], { SCRIBASE_ACCESS_TOKEN: 't' });
+    await assert.rejects(
+      runMigrate({ action: 'rollback', count: 1, dryRun: false, json: false, dir: 'data-platform/migrations' }, missing.io),
+      (error: unknown) => error instanceof InitError && error.code === 'rollback_missing_file' && /data-platform\/migrations\/1_add_notes\.sql/.test(error.next ?? ''),
     );
   });
 });

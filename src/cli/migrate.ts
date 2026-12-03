@@ -12,10 +12,17 @@
  *                                        (default 1) by running their stored
  *                                        down SQL
  *   npx scribase migrate --dry-run      plan and lint only; nothing runs
+ *   npx scribase migrate --dir <path>   use <path> instead of supabase/migrations/
+ *                                        (every subcommand above takes this;
+ *                                        SCRIBASE_MIGRATIONS_DIR sets it for a
+ *                                        whole shell/CI job without a flag)
  *
  * This replaces the old next-step dead end ("SQL migrations ... with
  * `scribase db push` from the full CLI") with something that works from this
- * same npm package: every local `.sql` file under `supabase/migrations/` is
+ * same npm package: every local `.sql` file under `supabase/migrations/` (or
+ * `--dir`/`SCRIBASE_MIGRATIONS_DIR`, for a repo that keeps its migrations
+ * somewhere else — real friction HomePlan hit dogfooding this: its schema
+ * lives in `data-platform/migrations/`, not `supabase/migrations/`) is
  * sent, oldest first, every time; the server skips versions already applied
  * (and refuses if an applied file's SQL changed underneath it — checksum
  * drift), so this is always safe to re-run. A table in the `public` schema
@@ -60,6 +67,8 @@ export interface MigrateOptions {
   count?: number;
   dryRun: boolean;
   json: boolean;
+  /** `--dir <path>`: overrides {@link MIGRATIONS_DIR} and `SCRIBASE_MIGRATIONS_DIR` for this call. */
+  dir?: string;
 }
 
 export interface MigrateIo {
@@ -68,14 +77,14 @@ export interface MigrateIo {
   fetch: typeof fetch;
   readFile: (path: string) => string | null;
   writeFile: (path: string, contents: string) => void;
-  /** Filenames directly inside {@link MIGRATIONS_DIR}; empty if it does not exist. */
-  listMigrationFiles: () => string[];
+  /** Filenames directly inside `dir` (relative to `cwd`); empty if it does not exist. */
+  listMigrationFiles: (dir: string) => string[];
   credentials: () => { apiUrl?: string; token?: string };
   now: () => Date;
 }
 
 export type MigrateResult =
-  | { ok: true; action: 'new'; version: string; name: string; path: string }
+  | { ok: true; action: 'new'; version: string; name: string; path: string; dir: string }
   | {
       ok: true;
       action: 'run';
@@ -87,6 +96,8 @@ export type MigrateResult =
       applied: number[];
       /** True when a `BLOCK` finding stopped every pending migration from applying. */
       blocked: boolean;
+      /** The migrations directory this run actually used (default, `--dir`, or `SCRIBASE_MIGRATIONS_DIR`). */
+      dir: string;
     }
   | {
       ok: true;
@@ -108,10 +119,28 @@ interface ProjectState {
   api_url?: string;
 }
 
-/** Parses `migrate` arguments: `new <name>`, or the default run, plus `--dry-run`/`--json`. */
+/** Parses `migrate` arguments: `new <name>`, or the default run, plus `--dry-run`/`--json`/`--dir <path>`. */
 export function parseMigrateArgs(argv: string[]): MigrateOptions {
-  const flags = new Set(argv.filter((arg) => arg.startsWith('--')));
-  const positional = argv.filter((arg) => !arg.startsWith('--'));
+  // `--dir` takes a value, unlike every other flag here, so it is pulled out
+  // first; everything left is split into flags/positionals the same as before.
+  let dir: string | undefined;
+  const rest: string[] = [];
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === undefined) continue;
+    if (arg === '--dir') {
+      const value = argv[index + 1];
+      if (value === undefined || value.startsWith('--')) {
+        throw new InitError('invalid_argument', '--dir needs a path', 'run `npx scribase migrate --dir <path>`, e.g. `npx scribase migrate --dir db/migrations`');
+      }
+      dir = value;
+      index += 1;
+      continue;
+    }
+    rest.push(arg);
+  }
+  const flags = new Set(rest.filter((arg) => arg.startsWith('--')));
+  const positional = rest.filter((arg) => !arg.startsWith('--'));
   const unknown = [...flags].find((flag) => flag !== '--dry-run' && flag !== '--json');
   if (unknown) throw new InitError('invalid_argument', `unknown option ${unknown}`, 'run `npx scribase migrate --help`');
   const json = flags.has('--json');
@@ -119,7 +148,7 @@ export function parseMigrateArgs(argv: string[]): MigrateOptions {
   if (positional[0] === 'new') {
     const name = positional[1];
     if (!name) throw new InitError('invalid_argument', 'no migration name given', 'run `npx scribase migrate new <name>`, e.g. `npx scribase migrate new add_notes`');
-    return { action: 'new', name, dryRun: false, json };
+    return { action: 'new', name, dryRun: false, json, ...(dir !== undefined ? { dir } : {}) };
   }
   if (positional[0] === 'rollback') {
     const countArg = positional[1];
@@ -137,12 +166,17 @@ export function parseMigrateArgs(argv: string[]): MigrateOptions {
     if (positional.length > 2) {
       throw new InitError('invalid_argument', `unknown argument ${positional[2]}`, 'run `npx scribase migrate --help`');
     }
-    return { action: 'rollback', count, dryRun, json };
+    return { action: 'rollback', count, dryRun, json, ...(dir !== undefined ? { dir } : {}) };
   }
   if (positional.length > 0 && positional[0] !== 'up') {
     throw new InitError('invalid_argument', `unknown argument ${positional[0]}`, 'run `npx scribase migrate --help`');
   }
-  return { action: 'run', dryRun, json };
+  return { action: 'run', dryRun, json, ...(dir !== undefined ? { dir } : {}) };
+}
+
+/** `options.dir` wins, then `SCRIBASE_MIGRATIONS_DIR`, then {@link MIGRATIONS_DIR}. */
+function resolveDir(options: MigrateOptions, io: MigrateIo): string {
+  return options.dir ?? io.env.SCRIBASE_MIGRATIONS_DIR ?? MIGRATIONS_DIR;
 }
 
 /** A filename-safe, lowercase slug; never empty. */
@@ -208,13 +242,13 @@ function scaffold(name: string, slug: string): string {
 }
 
 /** `new`: writes the scaffold and returns where it went. Pure filesystem, no network. */
-function runNew(name: string, io: MigrateIo): MigrateResult {
+function runNew(name: string, io: MigrateIo, dir: string): MigrateResult {
   const slug = slugify(name);
   const version = versionFor(io.now());
   const filename = `${version}_${slug}.sql`;
-  const path = join(join(io.cwd, MIGRATIONS_DIR), filename);
+  const path = join(join(io.cwd, dir), filename);
   io.writeFile(path, scaffold(name, slug));
-  return { ok: true, action: 'new', version, name: slug, path };
+  return { ok: true, action: 'new', version, name: slug, path, dir };
 }
 
 function readProject(io: MigrateIo): ProjectState {
@@ -243,15 +277,15 @@ function failure(status: number, body: unknown, hint = ''): InitError {
 }
 
 /** Reads every `<version>_<name>.sql` file, oldest version first, splitting each on the `-- down` marker. */
-function readLocalMigrations(io: MigrateIo): MigrationInput[] {
-  const files = io.listMigrationFiles().filter((name) => FILE_PATTERN.test(name));
+function readLocalMigrations(io: MigrateIo, dir: string): MigrationInput[] {
+  const files = io.listMigrationFiles(dir).filter((name) => FILE_PATTERN.test(name));
   const parsed = files
     .map((filename) => {
       const match = FILE_PATTERN.exec(filename);
       const version = match?.[1];
       const name = match?.[2];
       if (version === undefined || name === undefined) return null;
-      const contents = io.readFile(join(join(io.cwd, MIGRATIONS_DIR), filename)) ?? '';
+      const contents = io.readFile(join(join(io.cwd, dir), filename)) ?? '';
       const splitAt = contents.search(DOWN_MARKER);
       const up = (splitAt === -1 ? contents : contents.slice(0, splitAt)).trim();
       const downText = splitAt === -1 ? '' : contents.slice(splitAt).replace(DOWN_MARKER, '').trim();
@@ -328,15 +362,16 @@ async function sendMigrations(migrations: MigrationInput[], apply: boolean, proj
 
 /** `run`: sends every local migration file to this folder's project; the server plans, lints and (unless `--dry-run`) applies. */
 async function runRun(options: MigrateOptions, io: MigrateIo): Promise<MigrateResult> {
-  const migrations = readLocalMigrations(io);
+  const dir = resolveDir(options, io);
+  const migrations = readLocalMigrations(io, dir);
   if (migrations.length === 0) {
-    return { ok: true, action: 'run', dryRun: options.dryRun, files: 0, plan: { steps: [] }, lintFindings: [], applied: [], blocked: false };
+    return { ok: true, action: 'run', dryRun: options.dryRun, files: 0, plan: { steps: [] }, lintFindings: [], applied: [], blocked: false, dir };
   }
   const project = readProject(io);
   const { plan, lintFindings, applied } = await sendMigrations(migrations, !options.dryRun, project, io);
   const blocking = lintFindings.some((finding) => finding.severity === 'BLOCK');
   const blocked = !options.dryRun && plan.steps.length > 0 && applied.length === 0 && blocking;
-  return { ok: true, action: 'run', dryRun: options.dryRun, files: migrations.length, plan, lintFindings, applied, blocked };
+  return { ok: true, action: 'run', dryRun: options.dryRun, files: migrations.length, plan, lintFindings, applied, blocked, dir };
 }
 
 interface LedgerEntry {
@@ -383,6 +418,7 @@ async function fetchAppliedLedger(project: ProjectState, io: MigrateIo): Promise
  * the same production-approval gate, not a special path that bypasses either.
  */
 async function runRollback(options: MigrateOptions, io: MigrateIo): Promise<MigrateResult> {
+  const dir = resolveDir(options, io);
   const count = options.count ?? 1;
   const project = readProject(io);
   const ledger = await fetchAppliedLedger(project, io);
@@ -398,7 +434,7 @@ async function runRollback(options: MigrateOptions, io: MigrateIo): Promise<Migr
   }
   const targets = [...ledger].sort((left, right) => right.version - left.version).slice(0, count);
 
-  const localMigrations = readLocalMigrations(io);
+  const localMigrations = readLocalMigrations(io, dir);
   const localByVersion = new Map(localMigrations.map((migration) => [migration.version, migration] as const));
   // Fail fast, before writing or sending anything: every target needs both its original file
   // (to read the down SQL from) and a non-empty down section in it.
@@ -408,14 +444,14 @@ async function runRollback(options: MigrateOptions, io: MigrateIo): Promise<Migr
       throw new InitError(
         'rollback_missing_file',
         `no local migration file for version ${target.version} (${target.name}); its down SQL is unknown on this machine`,
-        `restore ${MIGRATIONS_DIR}/${target.version}_${target.name}.sql here, or roll back from a checkout that has it`,
+        `restore ${dir}/${target.version}_${target.name}.sql here, or roll back from a checkout that has it`,
       );
     }
     if (!match.down) {
       throw new InitError(
         'irreversible_migration',
         `migration ${target.version}_${target.name} has no down SQL; nothing to roll back`,
-        `add a \`-- down\` section with the SQL that undoes it to ${MIGRATIONS_DIR}/${target.version}_${target.name}.sql, or revert it by hand`,
+        `add a \`-- down\` section with the SQL that undoes it to ${dir}/${target.version}_${target.name}.sql, or revert it by hand`,
       );
     }
   }
@@ -436,13 +472,13 @@ async function runRollback(options: MigrateOptions, io: MigrateIo): Promise<Migr
       '--',
       "-- Written by `npx scribase migrate rollback`: the down SQL stored in that",
       '-- migration\'s file, sent as a brand new forward migration so the reversal is',
-      `-- tracked in ${MIGRATIONS_DIR}/ and replays the same way in every other`,
+      `-- tracked in ${dir}/ and replays the same way in every other`,
       '-- environment, exactly like any other file here.',
       '',
       (match?.down ?? '').trim(),
       '',
     ].join('\n');
-    return { version, name, up, path: join(join(io.cwd, MIGRATIONS_DIR), `${version}_${name}.sql`) };
+    return { version, name, up, path: join(join(io.cwd, dir), `${version}_${name}.sql`) };
   });
 
   if (!options.dryRun) {
@@ -470,7 +506,7 @@ async function runRollback(options: MigrateOptions, io: MigrateIo): Promise<Migr
 
 /** Runs `new` (pure filesystem), `run`, or `rollback` (both plan/lint/apply against the control plane). */
 export async function runMigrate(options: MigrateOptions, io: MigrateIo): Promise<MigrateResult> {
-  if (options.action === 'new') return runNew(options.name as string, io);
+  if (options.action === 'new') return runNew(options.name as string, io, resolveDir(options, io));
   if (options.action === 'rollback') return runRollback(options, io);
   return runRun(options, io);
 }
@@ -478,7 +514,7 @@ export async function runMigrate(options: MigrateOptions, io: MigrateIo): Promis
 /** The human-readable output of {@link runMigrate}. */
 export function formatMigrate(result: MigrateResult): string {
   if (result.action === 'new') {
-    return [`Created ${MIGRATIONS_DIR}/${result.version}_${result.name}.sql`, 'Edit it, then run `npx scribase migrate` (or `--dry-run` to preview first).', ''].join('\n');
+    return [`Created ${result.dir}/${result.version}_${result.name}.sql`, 'Edit it, then run `npx scribase migrate` (or `--dry-run` to preview first).', ''].join('\n');
   }
   if (result.action === 'rollback') {
     const label = result.targets.map((target) => `${target.version}_${target.name}`).join(', ');
@@ -504,7 +540,7 @@ export function formatMigrate(result: MigrateResult): string {
     return lines.join('\n');
   }
   if (result.files === 0) {
-    return [`No migration files in ${MIGRATIONS_DIR}/. Run \`npx scribase migrate new <name>\` to create one.`, ''].join('\n');
+    return [`No migration files in ${result.dir}/. Run \`npx scribase migrate new <name>\` to create one.`, ''].join('\n');
   }
   const lines: string[] = [];
   const direction = result.dryRun ? 'would run' : 'ran';
