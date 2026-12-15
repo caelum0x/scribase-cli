@@ -1,5 +1,29 @@
 # scribase
 
+Give your coding agent a real backend in one command: Postgres, Auth, Storage
+and Realtime that work with the Supabase client libraries, set up without
+anyone opening a dashboard or pasting a key.
+
+```bash
+npx scribase init --temp --yes   # a free 72-hour project, no account
+npx scribase init --yes          # a project on your account (browser sign-in)
+npx scribase connect             # teach Claude Code, Cursor, Codex or Windsurf to use it
+```
+
+`init` detects Next.js, Expo, Vite or plain Node, writes the env file with
+that framework's variable names, installs `@supabase/supabase-js` and writes a
+small client module. Run it again and it reuses the same project.
+
+**Starting from scratch?** Use a starter that your agent already knows how to
+run:
+
+- [Scribase starter for Claude Code](https://github.com/caelum0x/scribase-starter-claude-code)
+- [Scribase starter for Cursor](https://github.com/caelum0x/scribase-starter-cursor)
+
+[![Deploy with Scribase](https://scribase.com/badges/deploy-with-scribase.svg)](https://console.scribase.com/deploy?repo=https%3A%2F%2Fgithub.com%2Fcaelum0x%2Fscribase-starter-claude-code)
+
+# scribase
+
 ![scribase env create, then scribase env get showing phase: ready](https://assets.scribase.com/clips/scribase-loop-6s-readme-20261117.gif)
 
 `npx scribase init` gives a coding agent a live backend — Postgres, Auth,
