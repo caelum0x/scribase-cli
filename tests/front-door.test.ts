@@ -181,10 +181,24 @@ describe('connectionNextStep', () => {
     assert.equal(connectionNextStep(null), null);
   });
 
-  it('names the direct URL and the reason when pooling is off', () => {
+  it('never recommends an internal-only direct URL when pooling is off (GTM-41, 2026-12-22: pg-cow is unreachable from outside the box)', () => {
     const connection: DatabaseConnection = {
       pooler: 'off',
       direct: 'postgresql://app:secret@pg-cow:25432/postgres',
+      transaction: null,
+      session: null,
+      note: 'Pooling is not on for this deployment yet; use the direct URL.',
+    };
+    const step = connectionNextStep(connection);
+    assert.ok(!step?.includes(connection.direct), 'must not tell the user to connect to an address nothing outside the box can reach');
+    assert.ok(step?.includes('REST API'));
+    assert.ok(step?.includes('scribase sql'));
+  });
+
+  it('still recommends the direct URL when pooling is off but the host is a real public address', () => {
+    const connection: DatabaseConnection = {
+      pooler: 'off',
+      direct: 'postgresql://app:secret@ep-cool-bird-123.eu-central-1.aws.neon.tech/postgres',
       transaction: null,
       session: null,
       note: 'Pooling is not on for this deployment yet; use the direct URL.',

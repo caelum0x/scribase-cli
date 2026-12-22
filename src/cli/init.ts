@@ -157,10 +157,47 @@ export async function fetchDatabaseConnection(
   }
 }
 
+/**
+ * Whether `host` could possibly be reached from outside this deployment's own
+ * network. A real public DNS name always has at least one dot (`ep-x.neon.tech`,
+ * `db.example.com`); a bare literal IPv4/IPv6 address is reachable too. A
+ * single-label name with no dot (`pg-cow`, `db`, `worker`) is never a valid
+ * public DNS name — on the single-box deployment it is the internal Docker
+ * Compose service name for the Postgres forwarder, resolvable only from inside
+ * that box's own network, confirmed live (GTM-41, 2026-12-22: `nc` times out
+ * reaching the box's public IP on the same port `direct` names). Treating that
+ * case as unreachable, rather than trusting the server's own `note`, is what
+ * stops this quickstart telling a brand-new developer to do something that
+ * cannot work.
+ */
+function isPubliclyReachableHost(host: string): boolean {
+  if (host.includes(':')) return true; // IPv6 literal
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return true; // IPv4 literal
+  return host.includes('.');
+}
+
+function directUrlHost(url: string): string | null {
+  const match = /^postgres(?:ql)?:\/\/[^@]*@([^/:?]+)/.exec(url);
+  return match ? match[1] : null;
+}
+
 /** The next-steps line for {@link DatabaseConnection}, or nothing when the lookup failed. */
 export function connectionNextStep(connection: DatabaseConnection | null): string | null {
   if (!connection) return null;
   const psqlUrl = connection.session ?? connection.direct;
+  const host = directUrlHost(psqlUrl);
+  if (connection.pooler === 'off' && host !== null && !isPubliclyReachableHost(host)) {
+    // The only URL this deployment has for this environment is an internal
+    // address no outside psql/ORM/driver can ever reach — do not print it as
+    // something to connect to. Point at the paths that do work instead: the
+    // REST API (already proven by `first_request`) and the CLI's own SQL
+    // passthrough, which runs inside the network that can reach it.
+    return (
+      'direct Postgres wire-protocol access is not available on this deployment yet ' +
+      '(no pooler, and the environment\'s own database is on an internal network) — ' +
+      'use the REST API (supabase-js/postgrest-js, already proven above) or `npx scribase sql "<SQL>"` instead'
+    );
+  }
   const reach = connection.note ? ` (${connection.note})` : ' (pooled, public)';
   return `connect psql or an ORM directly: ${psqlUrl}${reach}`;
 }
