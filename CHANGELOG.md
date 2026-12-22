@@ -1,10 +1,14 @@
 # Changelog
 
-## 0.3.19 (2026-12-22)
+## 0.3.19 — 2026-12-22
+> **API verified:** no breaking changes were found in the public API surface (`src/index.ts`) that weren't already declared in the commits above.
 
-- `require('scribase')` works. Every supported Node version (22.13 and later) can load this package that way, but the
-  package file allowed `import` only, so a new project made with `npm init -y` stopped at `ERR_PACKAGE_PATH_NOT_EXPORTED`.
-- An unknown command names the page where projects, keys and settings are managed, instead of a CLI that is not public.
+### Fixed
+
+- **GTM-41:** quickstart never recommends the unreachable internal pg-cow direct URL (`4a104cf`)
+- **GTM-41:** quickstart never recommends the unreachable internal pg-cow direct URL (`db2dfd0`)
+- require('scribase') works, unknown commands name a page strangers can use; 0.3.19 (`0dc323d`)
+
 
 ## 0.3.15 (2026-12-04)
 
