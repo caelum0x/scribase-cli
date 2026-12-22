@@ -119,7 +119,7 @@ describe('init: temporary-first front door', () => {
     assert.throws(() => parseInitArgs(['--watch-seconds', '0']));
   });
 
-  it('a temporary project reads its connection strings from the same route a claimed one uses — no special case', async () => {
+  it('a temporary project reads its connection strings from the same route a claimed one uses, and gets the same unreachable-host guard (GTM-41, 2026-12-22)', async () => {
     const { io, paths } = temporaryIo({
       fetch: (async (url: string | URL | Request, init?: RequestInit) => {
         const path = new URL(String(url)).pathname;
@@ -160,7 +160,11 @@ describe('init: temporary-first front door', () => {
       note: 'Pooling is not on for this deployment yet; use the direct URL.',
     });
     assert.ok(
-      result.next_steps.some((step) => step.includes('postgresql://app:secret@pg-cow:25432/postgres') && step.includes('Pooling is not on')),
+      !result.next_steps.some((step) => step.includes('postgresql://app:secret@pg-cow:25432/postgres')),
+      'a temp project must not be told to connect to the unreachable internal pg-cow address either — ' + JSON.stringify(result.next_steps),
+    );
+    assert.ok(
+      result.next_steps.some((step) => step.includes('REST API') && step.includes('scribase sql')),
       JSON.stringify(result.next_steps),
     );
   });

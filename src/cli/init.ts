@@ -178,7 +178,7 @@ function isPubliclyReachableHost(host: string): boolean {
 
 function directUrlHost(url: string): string | null {
   const match = /^postgres(?:ql)?:\/\/[^@]*@([^/:?]+)/.exec(url);
-  return match ? match[1] : null;
+  return match?.[1] ?? null;
 }
 
 /** The next-steps line for {@link DatabaseConnection}, or nothing when the lookup failed. */
