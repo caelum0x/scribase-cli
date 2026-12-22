@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.19 (2026-12-22)
+
+- `require('scribase')` works. Every supported Node version (22.13 and later) can load this package that way, but the
+  package file allowed `import` only, so a new project made with `npm init -y` stopped at `ERR_PACKAGE_PATH_NOT_EXPORTED`.
+- An unknown command names the page where projects, keys and settings are managed, instead of a CLI that is not public.
+
 ## 0.3.15 (2026-12-04)
 
 `npx scribase init` now does for Expo/EAS what it already did for Vercel:

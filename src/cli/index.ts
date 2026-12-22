@@ -521,7 +521,7 @@ async function main(rawArgv: string[]): Promise<number> {
   }
   if (command !== 'init') {
     process.stderr.write(
-      `scribase: the npm package has \`init\`, \`add\`, \`deploy\`, \`ota\`, \`connect\`, \`sql\`, \`migrate\`, \`undo\`, \`env\`, \`branch\`, \`doctor\` and \`login\`. For \`${command}\`, install the full CLI: https://scribase.com/docs/cli\n`,
+      `scribase: the npm package has \`init\`, \`add\`, \`deploy\`, \`ota\`, \`connect\`, \`sql\`, \`migrate\`, \`undo\`, \`env\`, \`branch\`, \`doctor\` and \`login\`, not \`${command}\`. Projects, keys and settings are managed at https://console.scribase.com, or from code: https://docs.scribase.com/docs/hosted\n`,
     );
     return 2;
   }
